@@ -90,12 +90,14 @@ internal sealed class RuntimeRpcPermissionStore : IDisposable
     }
 
     public bool IsGranted(RuntimeRpcPermissionKey key)
+        => GetState(key) == RuntimeRpcPermissionState.Granted;
+
+    internal RuntimeRpcPermissionState GetState(RuntimeRpcPermissionKey key)
     {
         lock (_gate)
         {
             ThrowIfDisposed();
-            return _records.TryGetValue(key, out var record)
-                   && record.State == RuntimeRpcPermissionState.Granted;
+            return _records.TryGetValue(key, out var record) ? record.State : RuntimeRpcPermissionState.Pending;
         }
     }
 

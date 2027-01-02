@@ -921,7 +921,7 @@ internal sealed class PackageSessionPublisher(
             var unavailable = session.LoadedPackageMap.Keys.Where(id => !session.AreRecoveryDependenciesAvailable(id))
                 .Concat(rpcReadiness?.UnsatisfiedConsumers(session, Sunder.Package.Format.SunderPackageFormat.RuntimeHostRole) ?? [])
                 .Concat(rpcReadiness?.UnsatisfiedConsumers(session, Sunder.Package.Format.SunderPackageFormat.AppHostRole) ?? [])
-                .Concat(rpcReadiness?.UnsatisfiedConsumers(session, Sunder.Package.Format.SunderUiDeclaration.Role) ?? [])
+                .Concat(rpcReadiness?.UnsatisfiedConsumers(session, Sunder.Package.Format.SunderUiDeclaration.Role, forWorkerStartup: true) ?? [])
                 .Where(session.LoadedPackageMap.ContainsKey)
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (unavailable.Length == 0) return deferred;

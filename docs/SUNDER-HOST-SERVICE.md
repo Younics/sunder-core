@@ -246,7 +246,9 @@ Desktop preserves the local Host's saved package layout on disk.
 
 The Runtime worker validates the complete package dependency graph before activation. It prepares independent packages concurrently and partitions valid packages into stable dependency waves. The required-provider scheduler can start a Worker as soon as its package dependencies and required providers are ready. It need not wait for unrelated Workers or additional provider alternatives. The trace records each wave from the first new Worker start through the last new Worker becoming ready, so waves can overlap. Continuing Workers do not count as new starts.
 
-Publication remains sequential, and Runtime commits the candidate generation only after the complete graph is ready. A candidate failure cancels pending starts, stops attempted Workers in reverse order, and leaves the previous generation recoverable.
+Publication remains sequential. Runtime commits the candidate generation after its Workers are ready. A candidate failure cancels pending starts, stops attempted Workers in reverse order, and leaves the previous generation recoverable.
+
+Revoking a required portable view action keeps that package's presentation unavailable across restarts. The Runtime can still start and recover its Worker when the required provider is present and compatible. The package stays `Degraded` until all required actions are granted again. Both Desktop and paired clients must open a new view. Required Worker permissions and provider compatibility remain prerequisites for Worker startup.
 
 Package preparation and Worker startup have separate conservative concurrency limits. Both default to `2`, accept integers from `1` through `8`, and can be configured for the Runtime process with:
 

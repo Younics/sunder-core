@@ -263,6 +263,28 @@ public sealed partial class RuntimeProtocolHttpIntegrationTests
             var reopened = await Open(main);
             await Call(reopened, "rpc.close", null, "error", scope);
             Assert.True((await Call(reopened, "rpc.invoke", send)).GetProperty("accepted").GetBoolean());
+            if (ownerOnly)
+            {
+                // Rebuild the installed session with a persisted UI denial. The
+                // Worker still provides the contract, but neither client can open it.
+                await permissions.SetAsync(new(invoke), RuntimeRpcPermissionState.Denied, token);
+                var previous = owner.State.ActiveSession;
+                var load = await server.Services.GetRequiredService<InstalledPackageLifecycleService>().LoadInstalledPackagesAsync(token);
+                Assert.True(load.Success, load.Message);
+                Assert.NotSame(previous, owner.State.ActiveSession);
+                var restored = Assert.Single(owner.State.ActiveSession.LoadedPackageMap).Value;
+                var readiness = server.Services.GetRequiredService<RuntimeRpcReadinessEvaluator>();
+                Assert.True(readiness.AreRecoveryProvidersAvailable(owner.State.ActiveSession, restored));
+                Assert.True(readiness.IsConsumerUnsatisfied(owner.State.ActiveSession, id, SunderUiDeclaration.Role));
+                Assert.Equal(PackageReadinessState.Degraded, Assert.Single(owner.GetSnapshot().SessionPackages).Readiness);
+                Assert.Equal(RuntimeRpcPermissionState.Denied, permissions.GetSnapshot().Permissions.Single(p => p.Key == invoke).State);
+                var current = key with { SessionGeneration = owner.Generation };
+                foreach (var local in new[] { false, true })
+                    await Assert.ThrowsAsync<RuntimeUnavailableException>(() => delivery.PageAsync(new(current, null, 0), token, local));
+                await permissions.SetAsync(new(invoke), RuntimeRpcPermissionState.Granted, token);
+                Assert.Equal(PackageReadinessState.Ready, Assert.Single(owner.GetSnapshot().SessionPackages).Readiness);
+                Assert.Equal(page.ProjectionIdentity, (await delivery.PageAsync(new(current, null, 0), token)).ProjectionIdentity);
+            }
             Assert.True((await client.SetPackageEnabledAsync(id, false)).Success);
             await Assert.ThrowsAnyAsync<RuntimeException>(() => Exchange(new(reopened, "observe", 0, default)));
             Assert.Equal("ack", (await Exchange(new(Guid.Empty, "retire", 0, default))).Kind);
