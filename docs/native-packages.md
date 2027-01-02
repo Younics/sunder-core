@@ -23,8 +23,9 @@ to check the installed version.
 | C or C++ view | Clang with a wasm32 target and `wasm-ld` on `PATH`. Use `SUNDER_WASM_CC` or `SUNDER_WASM_CXX` to select an alternate Clang executable. |
 
 Match the CMake SDK's operating system, CPU and compiler ABI. On Windows,
-use a developer shell for MSVC and the static release CRT. On macOS,
-use a full LLVM installation for Wasm if the system compiler lacks the target.
+use a developer shell for MSVC and the static release CRT. On macOS, install
+the Xcode command line tools and put LLVM's `ld64.lld` on `PATH`. Use a full
+LLVM installation for Wasm if the system compiler lacks the target.
 The [CMake SDK](../languages/cpp/README.md) includes the compiled Worker
 library. C and C++ projects need Rust only if you choose Rust for the other role.
 
@@ -69,6 +70,10 @@ For Rust, review and commit `Cargo.lock` after the first successful build.
 The project records the required tool version in `sunder.package.json` and
 selects exact SDK versions in `Cargo.toml` or `CMakeLists.txt`. Upgrade these
 deliberately and review the resulting dependency and content changes.
+
+On macOS, the starter uses LLVM's linker to generate the required Mach-O
+UUID from the linked contents and final name. This keeps the UUID stable
+across clean builds and preserves the linker signature on Apple Silicon.
 
 ## Run and change the greeting
 

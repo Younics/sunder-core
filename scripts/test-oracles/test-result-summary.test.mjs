@@ -535,7 +535,7 @@ test("selected aggregates require exact consumers and RIDs without demanding uns
   const exitCode = process.exitCode;
   const full = loadCoreTestModel();
   const model = selectedModel(full, { schemaVersion: 1, components: ["npm", "dotnet", "host", "cli", "app", "repository"],
-    scenarios: ["interop"], candidatePackages: false, portablePlatforms: true });
+    scenarios: ["interop"], candidatePackages: false, portablePlatforms: true, nativeSdk: true });
   const xml = value => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   async function reportsFor(directory, declarations) {
     await mkdir(resolve(root, directory), { recursive: true });
@@ -608,7 +608,7 @@ test("selected aggregates require exact consumers and RIDs without demanding uns
       await mkdir(path);
       await writeFile(resolve(path, "packaging.process.json"), JSON.stringify({ status: 0, signal: null, error: null, cleanupComplete: true }));
     }
-    process.env.SUNDER_CI_JOB_RESULTS = JSON.stringify(Object.fromEntries(["preflight", "components", "package-consumers", "platform", "native-consumers"]
+    process.env.SUNDER_CI_JOB_RESULTS = JSON.stringify(Object.fromEntries(["preflight", "components", "package-consumers", "platform", "native-consumers", "sdk-inputs", "sdk-platform"]
       .map(name => [name, { result: "success" }])));
     const result = summarizeResults(root, model, { aggregate: true, componentLayout: true });
     assert.equal(result.accepted, true, result.issues.join("\n"));
@@ -620,11 +620,13 @@ test("selected aggregates require exact consumers and RIDs without demanding uns
     await rm(path);
     await rm(resolve(root, "sunder-results-selected-component-cli-win-arm64/Sunder.Cli.Tests.trx"));
     await rm(resolve(root, "sunder-results-selected-component-npm-osx-x64/steps.json"));
+    process.env.SUNDER_CI_JOB_RESULTS = JSON.stringify({ ...JSON.parse(process.env.SUNDER_CI_JOB_RESULTS), "sdk-platform": { result: "skipped" } });
     const missing = summarizeResults(root, model, { aggregate: true, componentLayout: true });
     assert.equal(missing.accepted, false);
     assert.match(missing.issues.join("\n"), /official-host-osx-x64/u);
     assert.match(missing.issues.join("\n"), /cli win-arm64/u);
     assert.match(missing.issues.join("\n"), /npm osx-x64/u);
+    assert.match(missing.issues.join("\n"), /sdk-platform.*skipped/u);
 
     const cli = selectedModel(full, { schemaVersion: 1, components: ["cli", "repository"],
       scenarios: ["cli-clients"], candidatePackages: false });

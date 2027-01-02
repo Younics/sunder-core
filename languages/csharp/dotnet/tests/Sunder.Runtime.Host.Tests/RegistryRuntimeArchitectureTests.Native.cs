@@ -12,6 +12,7 @@ using Sunder.Runtime.Host.Services;
 using Sunder.Runtime.Host.TestSupport;
 using Sunder.Sdk.Rpc;
 using Xunit;
+using Xunit.Abstractions;
 using Request = Sunder.Runtime.Contracts.RuntimeCompanionManagementRequest;
 using Result = Sunder.Runtime.Contracts.RuntimeCompanionManagementResult;
 
@@ -19,6 +20,10 @@ namespace Sunder.Runtime.Host.Tests;
 
 public sealed partial class RegistryRuntimeArchitectureTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public RegistryRuntimeArchitectureTests(ITestOutputHelper output) => _output = output;
+
     [Fact]
     public Task CompanionManagement_NativeExecutionRequiresDesktopReviewOfTheCompleteRelease()
         => ReviewStandaloneAsync(null, null);
@@ -30,7 +35,7 @@ public sealed partial class RegistryRuntimeArchitectureTests
         => ReviewStandaloneAsync(Environment.GetEnvironmentVariable("SUNDER_NATIVE_TEMPLATE_ARCHIVE")!,
             Environment.GetEnvironmentVariable("SUNDER_NATIVE_TEMPLATE_ARCHIVE_SHA256")!);
 
-    private static async Task ReviewStandaloneAsync(string? input, string? approvedArchive)
+    private async Task ReviewStandaloneAsync(string? input, string? approvedArchive)
     {
         const string address = "https://registry.example/";
         RegistryPackageDetails? details = null;
@@ -168,6 +173,9 @@ public sealed partial class RegistryRuntimeArchitectureTests
             Assert.Empty(runtime.State.ActiveSession.LoadedPackageMap);
             Assert.Empty(Directory.GetFiles(fixture.Store.Layout.LeaseRootPath, "*.json"));
             Assert.Equal(0, (await fixture.Projections.CollectGarbageAsync(new HashSet<string>(), token)).ActiveLeaseCount);
+            // The collector checks this against the exact generated archive.
+            // Each language exercises this same declaration in a separate run.
+            _output.WriteLine($"Sunder native template: {rid} {approvedArchive} {identity}");
         }
         finally { await ShutdownPackageLifecycleAsync(provider); }
     }

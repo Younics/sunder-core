@@ -411,6 +411,11 @@
       ]
     }
   ],
+  "native": [
+    { "kind": "crate", "name": "sunder-sdk", "project": "languages/rust/Cargo.toml" },
+    { "kind": "cmake", "name": "Sunder", "project": "languages/cpp/CMakeLists.txt" },
+    { "kind": "tool", "name": "sunder-native", "project": "languages/csharp/dotnet/tools/Sunder.Native.Package/Sunder.Native.Package.csproj" }
+  ],
   "runtimePackageManifest": {
     "archiveFormatVersion": 1,
     "manifestVersion": 1,

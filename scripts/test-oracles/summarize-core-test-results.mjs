@@ -467,6 +467,7 @@ export function summarizeResults(directory, model, options = {}) {
       const required = model.componentScopes === undefined
         ? options.componentLayout ? ["preflight", "components", "cross-language", "templates", "native"] : ["build-test-pack", "native"]
         : ["preflight", "components", ...(nativeRequired ? ["platform"] : []),
+          ...(model.nativeSdk ? ["sdk-inputs", "sdk-platform"] : []),
           ...(owners.some(owner => ["host", "app"].includes(owner)) ? ["native-consumers"] : []),
           ...(model.selectedScenarios.length ? ["package-consumers"] : [])];
       for (const name of required) {
@@ -534,8 +535,8 @@ export function summarizeResults(directory, model, options = {}) {
 
 export function selectedModel(model, selection) {
   const allowed = ["npm", "dotnet", "host", "cli", "app", "repository"];
-  const { portablePlatforms = false, ...base } = selection;
-  if (selection.schemaVersion !== 1 || typeof portablePlatforms !== "boolean"
+  const { portablePlatforms = false, nativeSdk = false, ...base } = selection;
+  if (selection.schemaVersion !== 1 || typeof portablePlatforms !== "boolean" || typeof nativeSdk !== "boolean"
       || Object.keys(base).sort().join(",") !== "candidatePackages,components,scenarios,schemaVersion"
       || !Array.isArray(selection.components) || selection.components.length === 0
       || new Set(selection.components).size !== selection.components.length || selection.components.some(scope => !allowed.includes(scope))
@@ -552,7 +553,7 @@ export function selectedModel(model, selection) {
   // They contribute their exact required declarations, not that component's other jobs.
   const scopes = { ...model.policy.scopes, selected: [...new Set(declarations.map(test => test.component))] };
   return { ...model, scope: "selected", declarations, policy: { ...model.policy, scopes },
-    componentScopes: selection.components, selectedScenarios: selection.scenarios,
+    componentScopes: selection.components, selectedScenarios: selection.scenarios, nativeSdk,
     portablePlatforms: portablePlatforms ? JSON.parse(readFileSync(resolve(repositoryRoot, "eng/ci/platforms.json"), "utf8"))
       .platforms.map(row => row.rid) : [] };
 }

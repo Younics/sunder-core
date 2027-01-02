@@ -25,7 +25,7 @@ on:
         description: Scope for manual validation
         type: choice
         default: all
-        options: [all, sdk, npm, dotnet, app, host, cli, repository]
+        options: [all, sdk, native-sdk, npm, dotnet, app, host, cli, repository]
 
 permissions: {}
 concurrency:
@@ -52,6 +52,8 @@ jobs:
       consumer_tests: ${{ steps.selection.outputs.consumer_tests }}
       scenario_tests: ${{ steps.selection.outputs.scenario_tests }}
       candidate_packages: ${{ steps.selection.outputs.candidate_packages }}
+      native_sdk: ${{ steps.selection.outputs.native_sdk }}
+      sdk_matrix: ${{ steps.selection.outputs.sdk_matrix }}
       compatibility_base: ${{ steps.selection.outputs.compatibility_base }}
       selected_count: ${{ steps.selection.outputs.selected_count }}
       nuget_count: ${{ steps.selection.outputs.nuget_count }}
@@ -104,6 +106,8 @@ jobs:
       consumer_tests: ${{ steps.selection.outputs.consumer_tests }}
       scenario_tests: ${{ steps.selection.outputs.scenario_tests }}
       candidate_packages: ${{ steps.selection.outputs.candidate_packages }}
+      native_sdk: ${{ steps.selection.outputs.native_sdk }}
+      sdk_matrix: ${{ steps.selection.outputs.sdk_matrix }}
       compatibility_base: ${{ steps.selection.outputs.compatibility_base }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -143,6 +147,8 @@ jobs:
       consumer_tests: ${{ needs.select.outputs.consumer_tests || needs.select-checks.outputs.consumer_tests }}
       scenario_tests: ${{ needs.select.outputs.scenario_tests || needs.select-checks.outputs.scenario_tests }}
       candidate_packages: ${{ needs.select.outputs.candidate_packages || needs.select-checks.outputs.candidate_packages }}
+      native_sdk: ${{ needs.select.outputs.native_sdk || needs.select-checks.outputs.native_sdk }}
+      sdk_matrix: ${{ needs.select.outputs.sdk_matrix || needs.select-checks.outputs.sdk_matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -506,15 +512,137 @@ jobs:
           CI_REPORT_ARTIFACT: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-consumers-${{ matrix.scenario }}-attempt-${{ github.run_attempt }}
         run: python3 -B scripts/ci/report.py job --directory artifacts/test-results/sdk
 
+  sdk-inputs:
+    name: Package Rust SDK and shared view adapter
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.native_sdk == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      checksum: ${{ steps.shared.outputs.checksum }}
+      attempt: ${{ steps.shared.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          dotnet: 'false'
+      - name: Install the pinned Rust compiler and locked dependencies
+        run: python3 -B scripts/ci/native_sdk.py install --rid linux-x64
+      - name: Verify the SDK and create the exact shared inputs
+        id: shared
+        run: python3 -B scripts/ci/native_sdk.py shared
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sunder-sdk-inputs-${{ github.run_attempt }}
+          path: artifacts/native-sdk/shared/
+          if-no-files-found: error
+          retention-days: 90
+
+  sdk-platform:
+    name: Test native SDKs · ${{ matrix.rid }}
+    needs: [preflight, sdk-inputs]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.sdk-inputs.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.preflight.outputs.sdk_matrix) }}
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RID: ${{ matrix.rid }}
+      SDK_INPUTS_SHA256: ${{ needs.sdk-inputs.outputs.checksum }}
+      PYTHONUTF8: '1'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sunder-sdk-inputs-${{ needs.sdk-inputs.outputs.attempt }}
+          path: artifacts/native-sdk/shared
+      - name: Select native MSVC and the Windows SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/native-compilers.ps1
+      - name: Select LLVM for freestanding WebAssembly
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+        run: |
+          llvm="$(brew --prefix llvm@20)/bin"
+          lld="$(brew --prefix lld@20)/bin"
+          test -x "$llvm/clang"
+          test -x "$llvm/clang++"
+          # Both runner images provide LLVM 20 and zstd. Upgrading them can
+          # trigger an unrelated CMake source build on Intel.
+          test -f "$(brew --prefix zstd)/lib/libzstd.dylib"
+          if ! test -x "$lld/wasm-ld"; then brew install --force-bottle --ignore-dependencies lld@20; fi
+          "$lld/wasm-ld" --version
+          "$lld/ld64.lld" --version
+          PATH="$lld:$PATH" "$llvm/clang" --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry \
+            -x c /dev/null -o "$RUNNER_TEMP/link.wasm"
+          echo 'int main(void) { return 0; }' | PATH="$lld:$PATH" cc -fuse-ld=lld -x c - -o "$RUNNER_TEMP/link-test"
+          "$RUNNER_TEMP/link-test"
+          echo "SUNDER_WASM_CC=$llvm/clang" >> "$GITHUB_ENV"
+          echo "SUNDER_WASM_CXX=$llvm/clang++" >> "$GITHUB_ENV"
+          echo "$lld" >> "$GITHUB_PATH"
+      - name: Prepare Linux C and C++ compilers
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v clang || ! command -v clang++ || ! command -v wasm-ld || ! command -v ninja; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install --yes clang lld ninja-build
+          fi
+      - name: Install Rust and check the actual runner and target
+        run: python3 -B scripts/ci/native_sdk.py install --rid "$RID"
+      - name: Build CMake SDK and self-contained package tool
+        id: build
+        run: python3 -B scripts/ci/native_sdk.py build --rid "$RID"
+      - name: Test exact Rust, C, C++ and standalone authoring distributions
+        id: consumers
+        env:
+          SDK_CMAKE_SHA256: ${{ steps.build.outputs.sdk }}
+          SDK_TOOL_SHA256: ${{ steps.build.outputs.tool }}
+        run: python3 -B scripts/ci/native_sdk.py consumers --rid "$RID"
+      - name: Install and exercise all three generated Workers through the Host
+        env:
+          SDK_CMAKE_SHA256: ${{ steps.build.outputs.sdk }}
+          SDK_TOOL_SHA256: ${{ steps.build.outputs.tool }}
+          SDK_STARTERS_SHA256: ${{ steps.consumers.outputs.starters }}
+          SDK_ARCHIVE_SHA256: ${{ steps.consumers.outputs.archive }}
+        run: python3 -B scripts/ci/native_sdk.py host --rid "$RID"
+      - name: Retain the tested distributions, starters and Host reports
+        if: always() && (steps.build.outcome == 'success' || hashFiles('artifacts/native-sdk/result/**') != '')
+        uses: ./.github/actions/retain-test-report
+        with:
+          name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-native-sdk-${{ matrix.rid }}-attempt-${{ github.run_attempt }}
+          path: artifacts/native-sdk/result
+
   validation:
     name: Verify tests
     if: always() && (needs.select.outputs.work == 'true' || needs.select-checks.outputs.work == 'true')
-    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers]
+    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers, sdk-inputs, sdk-platform]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       actions: read
+    outputs:
+      qualification: ${{ steps.sdk-audit.outputs.qualification }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -541,6 +669,18 @@ jobs:
         run: >-
           python3 -B scripts/ci/report.py arrange-reports --manifest "$RUNNER_TEMP/core-test-artifacts.json"
           --directory artifacts/ci-results/downloaded --output artifacts/ci-results/selected
+      - name: Recover the original Rust SDK and view adapter
+        if: needs.preflight.outputs.native_sdk == 'true' && needs.sdk-inputs.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sunder-sdk-inputs-${{ needs.sdk-inputs.outputs.attempt }}
+          path: artifacts/native-sdk/shared
+      - name: Verify native SDK inputs, outputs and all Host executions
+        id: sdk-audit
+        if: needs.preflight.outputs.native_sdk == 'true'
+        env:
+          SDK_INPUTS_SHA256: ${{ needs.sdk-inputs.outputs.checksum }}
+        run: python3 -B scripts/ci/native_sdk.py audit
       - name: Link test jobs
         if: always()
         env:
@@ -551,6 +691,14 @@ jobs:
         env:
           SUNDER_CI_JOB_RESULTS: ${{ toJSON(needs) }}
         run: node scripts/test-oracles/summarize-core-test-results.mjs artifacts/ci-results/selected --selection artifacts/validation-selection.json --aggregate --component-layout --github-summary
+      - name: Retain exactly the tested native SDK downloads
+        if: steps.sdk-audit.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sunder-tested-native-sdk-${{ steps.sdk-audit.outputs.qualification }}
+          path: artifacts/native-sdk/tested/
+          if-no-files-found: error
+          retention-days: 90
       - name: Retain test summary
         if: always()
         continue-on-error: true # Audit already verified the required job reports.
@@ -1004,7 +1152,7 @@ jobs:
   summary:
     name: Summary
     if: always() && (needs.select.result == 'failure' || needs.select-checks.result == 'failure' || needs.select.outputs.work == 'true' || needs.select-checks.outputs.work == 'true' || needs.select.outputs.selected_count > 0 || needs.select.outputs.native_count > 0)
-    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers, validation, prepare-native, package-native, package-app, publish-native, stage, publish-npm, publish-nuget, finalize]
+    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers, sdk-inputs, sdk-platform, validation, prepare-native, package-native, package-app, publish-native, stage, publish-npm, publish-nuget, finalize]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

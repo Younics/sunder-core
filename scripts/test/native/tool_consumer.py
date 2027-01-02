@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build and run standalone starters with exact staged SDKs and no Node or .NET installation on PATH."""
 import argparse
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -48,8 +49,14 @@ def tools(work, *, rust):
         # Some systems install Node and the C toolchain together in /usr/bin.
         folder = work / ("rust-tools" if rust else "c-tools")
         folder.mkdir()
-        names = ("ar as basename cc c++ clang clang++ cmake cut dirname env gcc g++ git ld ld.lld libtool "
+        names = ("ar as basename cc c++ clang clang++ cmake cut dirname env gcc g++ git ld ld.lld ld64.lld libtool "
                  "lipo ninja nm objcopy objdump ranlib readlink sed sh strip sw_vers uname wasm-ld xcode-select xcrun").split()
+        # Debian's Clang driver invokes wasm-ld-<major> even when launched
+        # through the unversioned clang symlink.
+        if sys.platform == "linux" and (clang := shutil.which("clang")):
+            major = subprocess.check_output([clang, "-dumpversion"], text=True, timeout=15).strip().split(".")[0]
+            if major.isdecimal():
+                names.append("wasm-ld-" + major)
         if rust:
             names.extend(["cargo", "rustc", "rustup"])
         for name in names:
@@ -75,6 +82,16 @@ def environment(work):
 
 def files(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def compare_rebuild(original, rebuilt):
+    with zipfile.ZipFile(original) as a, zipfile.ZipFile(rebuilt) as b:
+        for name in sorted(set(a.namelist()) & set(b.namelist())):
+            before, after = a.read(name), b.read(name)
+            if before != after:
+                # Show offsets for linker metadata without logging binary or source bytes.
+                positions = (i for i, (x, y) in enumerate(zip(before, after)) if x != y)
+                print(name, len(before), len(after), "first changed offsets", list(islice(positions, 64)), flush=True)
 
 
 def extension(language):
@@ -243,6 +260,12 @@ def test(args, work):
                 run(tool, settings, root, "build", "--locked", failure="Missing Cargo.lock")
             checked = run(tool, settings, root, "test")
             require(checked["testsPassed"] == 4, "Expected four service tests")
+            if sys.platform == "darwin" and worker == view:
+                image = Path(checked["development"]) / "payload/runtime" / args.rid / "bin/worker"
+                uuid = subprocess.check_output(["dwarfdump", "--uuid", image], text=True, timeout=30)
+                require(re.match(r"UUID: [0-9A-Fa-f-]{36} ", uuid), "Missing Worker UUID")
+                if args.rid == "osx-arm64":
+                    subprocess.run(["codesign", "--verify", "--strict", image], check=True, timeout=30)
             if rust:
                 crate_consumer.check(root / "Cargo.lock", version, args.crate_sha256)
             first = run(tool, settings, root, "pack", "--locked")
@@ -277,8 +300,9 @@ def test(args, work):
                 if rust:
                     shutil.copyfile(root / "Cargo.lock", moved / "Cargo.lock")
                 clean = run(tool, settings, moved, "pack", "--locked")
-                require(clean["archiveSha256"] == archived == crate_consumer.digest(Path(clean["archive"])),
-                        f"Clean {worker} rebuild changed the package")
+                if clean["archiveSha256"] != archived or crate_consumer.digest(Path(clean["archive"])) != archived:
+                    compare_rebuild(archive, clean["archive"])
+                    raise ValueError(f"Clean {worker} rebuild changed the package")
                 shutil.rmtree(moved)
                 dest = output / key
                 dest.mkdir()

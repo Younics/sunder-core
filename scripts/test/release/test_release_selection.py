@@ -34,11 +34,26 @@ class ReleaseSelectionTests(unittest.TestCase):
     def test_no_new_versions_select_no_tests_platforms_or_packages(self):
         required = selection.requirements(self.rows, [])
         outputs = selection.outputs(required, dict(packages=self.rows), False, [], True)
-        for key in ("work", "platform_tests", "consumer_tests", "scenario_tests", "candidate_packages", "app_packages", "binary_packages"):
+        for key in ("work", "platform_tests", "consumer_tests", "scenario_tests", "candidate_packages", "app_packages", "binary_packages", "native_sdk"):
             self.assertIs(False, outputs[key], key)
-        for key in ("components", "platform", "consumers", "scenarios", "app_matrix", "binary_matrix", "native_matrix"):
+        for key in ("components", "platform", "consumers", "scenarios", "app_matrix", "binary_matrix", "native_matrix", "sdk_matrix"):
             self.assertEqual({"include": []}, outputs[key], key)
         self.assertEqual(0, outputs["selected_count"])
+
+    def test_native_authoring_checks_require_every_host_but_no_registry_or_other_package_matrix(self):
+        expected = {"win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"}
+        for scope in ("native-sdk", "sdk", "all"):
+            required = selection.requirements(self.rows, [], scopes=[scope])
+            outputs = selection.outputs(required, dict(packages=self.rows), False, [], False)
+            self.assertTrue(outputs["native_sdk"])
+            self.assertEqual(expected, {row["rid"] for row in outputs["sdk_matrix"]["include"]})
+            self.assertFalse(outputs["publish"] or outputs["candidate_packages"] or outputs["selected_count"])
+            if scope == "native-sdk":
+                self.assertEqual(["repository"], required["components"])
+                self.assertFalse(outputs["platform_tests"] or outputs["consumer_tests"] or outputs["scenario_tests"])
+        for path in ("languages/rust/src/ui.rs", "languages/cpp/include/sunder.h", "scripts/test/native/panels.mjs",
+                     "languages/csharp/dotnet/tools/Sunder.Native.Package/Compiler.cs", "languages/typescript/node/native/view.mjs"):
+            self.assertEqual({"native-sdk"}, selection.validation_scope(self.rows, [path]))
 
     def test_each_native_component_selects_its_dependencies_and_not_sdk_build_shards(self):
         for component, owners, scenarios in (("app", {"app", "host", "cli", "repository"}, []),
@@ -170,9 +185,10 @@ class ReleaseSelectionTests(unittest.TestCase):
                                      set(selected["components"]))
 
     def test_final_summary_rejects_skipped_or_missing_selected_publication(self):
-        outputs = dict(work="true", selected_count="1", nuget_count="1", npm_count="0", native_count="1",
+        outputs = dict(work="true", selected_count="1", nuget_count="1", npm_count="0", native_count="1", native_sdk="true",
                        native_build_count="1", app_packages="true", binary_packages="false")
-        required = ("preflight", "validation", "stage", "publish-nuget", "finalize", "prepare-native", "package-app", "publish-native")
+        required = ("preflight", "validation", "stage", "publish-nuget", "finalize", "prepare-native", "package-app", "publish-native",
+                    "sdk-inputs", "sdk-platform")
         jobs = {name: dict(result="success") for name in required}
         jobs.update(select=dict(result="success", outputs=outputs), **{"select-checks": dict(result="skipped"), "publish-npm": dict(result="skipped")})
         with patch.object(selection.report, "append"):

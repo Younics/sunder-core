@@ -136,6 +136,12 @@ internal sealed class Compiler(NativeProject project, CancellationToken token)
                     ? "\u001f-Ctarget-feature=+crt-static\u001f-Clink-arg=/Brepro"
                     : "\u001f-Clink-arg=-Wl,--no-insert-timestamp";
             }
+            else if (!wasm && OperatingSystem.IsMacOS())
+            {
+                // macOS requires LC_UUID. LLD computes it from the linked
+                // contents and final name, independent of temporary paths.
+                flags += "\u001f-Clink-arg=-fuse-ld=lld\u001f-Clink-arg=-Wl,-S,-x,-final_output,worker";
+            }
             info.Environment["CARGO_ENCODED_RUSTFLAGS"] = flags;
         }
         using var process = Start(info);

@@ -1,0 +1,173 @@
+sunder.h 68915229639edc3e29aafa7b71fb49431bb9aa8519232ba2397a4d07d0c26a93
+sunder.hpp 4977b868ff782f4b3971b338521c7503ab821ad9b38ac280cbd025d1be1ba316
+sunder_ui.h 03957c4b3538414e3a7bb7d3e52e1b86953fc638044ea4b11cb5358f9579411e
+sunder_ui.hpp 0ff2196367e05d66a74446d9b6ce811c62d6a617cb0f666fcf1018f615ee1190
+
+ui/enum.Failure
+pub enum Failure { Unavailable, Cancelled, InvalidResponse, }
+impl Clone for Failure
+impl Copy for Failure
+impl Debug for Failure
+impl Eq for Failure
+impl PartialEq for Failure
+impl StructuralPartialEq for Failure
+
+ui/enum.Label
+pub enum Label { Heading, Placeholder, Action, Pending, }
+impl Clone for Label
+impl Copy for Label
+impl Debug for Label
+impl Eq for Label
+impl PartialEq for Label
+impl StructuralPartialEq for Label
+
+ui/enum.Value
+pub enum Value<'a> { Text(&'a str), Boolean(bool), Integer(i64), Number(f64), }
+impl<'a> Clone for Value<'a>
+impl<'a> Copy for Value<'a>
+impl<'a> Debug for Value<'a>
+impl<'a> PartialEq for Value<'a>
+impl<'a> StructuralPartialEq for Value<'a>
+
+ui/struct.Call
+pub struct Call(/* private fields */);
+impl Clone for Call
+impl Copy for Call
+impl Debug for Call
+impl Eq for Call
+impl PartialEq for Call
+impl StructuralPartialEq for Call
+pub fn id(self) -> u32
+pub fn new(id: u32) -> Option<Self>
+
+ui/struct.Client
+pub struct Client { /* private fields */ }
+pub fn call(&self) -> Call
+pub fn new(call: Call, send: fn(Call, u32, &[Value<'_>]) -> bool) -> Self
+pub fn submit(self, method: u32, fields: &[Value<'_>]) -> bool
+
+ui/type.Result
+pub type Result<T> = Result<T, Failure>;
+
+worker/enum.Contribution
+pub enum Contribution { CallbackStart, CallbackComplete, CallbackCancel, AuthStatus, AuthConnect, AuthComplete, AuthDisconnect, }
+impl Clone for Contribution
+impl Copy for Contribution
+impl Debug for Contribution
+impl Eq for Contribution
+impl PartialEq for Contribution
+impl StructuralPartialEq for Contribution
+
+worker/enum.Level
+#[repr(u8)]pub enum Level { Trace = 0, Debug = 1, Information = 2, Warning = 3, Error = 4, Critical = 5, }
+impl Clone for Level
+impl Copy for Level
+impl Debug for Level
+
+worker/enum.Stage
+pub enum Stage<'a> { Candidate, Commit, PrepareMigrations, Activate, Shutdown(&'a str), }
+impl<'a> Clone for Stage<'a>
+impl<'a> Copy for Stage<'a>
+impl<'a> Debug for Stage<'a>
+impl<'a> Eq for Stage<'a>
+impl<'a> PartialEq for Stage<'a>
+impl<'a> StructuralPartialEq for Stage<'a>
+
+worker/enum.Store
+pub enum Store { State, Settings, Secrets, }
+impl Clone for Store
+impl Copy for Store
+impl Eq for Store
+impl PartialEq for Store
+impl StructuralPartialEq for Store
+
+worker/enum.Value
+re-export
+
+worker/fn.decode_bytes
+pub fn decode_bytes(value: &Value, limits: Limits) -> Result<Vec<u8>>
+
+worker/fn.encode_bytes
+pub fn encode_bytes(bytes: &[u8], limits: Limits) -> Result<Value>
+
+worker/fn.parse_json
+pub fn parse_json(bytes: &[u8], limits: Limits) -> Result<Value>
+
+worker/fn.run
+pub fn run(registration: &str, package: impl Package) -> u8
+
+worker/macro.json
+re-export
+
+worker/struct.ContentOptions
+pub struct ContentOptions<'a> { pub media_type: &'a str, pub file_name: &'a str, pub maximum_uses: u8, pub expires_at_utc: Option<&'a str>, }
+
+worker/struct.Context
+pub struct Context { /* private fields */ }
+pub fn activation_id(&self) -> &str
+pub fn check_cancelled(&self) -> Result<()>
+pub fn contains_state(&self, key: &str) -> Result<bool>
+pub fn content_root(&self) -> &Path
+pub fn delete(&self, store: Store, key: &str) -> Result<()>
+pub fn delete_file(&self, path: &str) -> Result<()>
+pub fn emit(&self, value: Value) -> Result<()>
+pub fn generation(&self) -> Option<u64>
+pub fn get(&self, store: Store, key: &str) -> Result<Option<String>>
+pub fn is_cancelled(&self) -> bool
+pub fn limits(&self) -> Limits
+pub fn log( &self, level: Level, name: &str, message: &str, attributes: Value, ) -> Result<()>
+pub fn package_id(&self) -> &str
+pub fn package_version(&self) -> &str
+pub fn read_file(&self, path: &str) -> Result<Option<Vec<u8>>>
+pub fn report_generation_fault(&self, code: &str) -> Result<()>
+pub fn rpc(&self) -> Rpc<'_>
+pub fn set(&self, store: Store, key: &str, value: &str) -> Result<()>
+pub fn state_keys(&self, prefix: Option<&str>) -> Result<Vec<String>>
+pub fn stored_setting(&self, key: &str) -> Result<Option<String>>
+pub fn temporary_root(&self) -> &Path
+pub fn with_scope<T>( &self, deadline_utc: Option<&str>, receiver_owned: bool, action: impl FnOnce(&Rpc<'_>) -> Result<T>, ) -> Result<T>
+pub fn workspace(&self) -> Option<&Path>
+pub fn write_file(&self, path: &str, bytes: &[u8]) -> Result<()>
+
+worker/struct.Error
+pub struct Error(/* private fields */);
+impl Debug for Error
+impl Display for Error
+impl Error for Error
+pub fn code(&self) -> &str
+pub fn domain(code: &str, message: &str, details: Option<Value>) -> Self
+pub fn failed() -> Self
+pub fn host(&self) -> Option<&HostError>
+pub fn is_cancelled(&self) -> bool
+
+worker/struct.HostError
+pub struct HostError { pub kind: String, pub code: String, pub message: String, pub details: Option<Value>, pub possibly_dispatched: bool, pub retry_safe: bool, }
+impl Debug for HostError
+
+worker/struct.Invocation
+pub struct Invocation<'a> { pub provider: &'a str, pub service: &'a str, pub method: &'a str, pub request: &'a Value, pub context: &'a Value, pub streaming: bool, }
+
+worker/struct.Limits
+pub struct Limits { pub rpc_value_bytes: usize, pub value_depth: usize, pub value_nodes: usize, pub object_members: usize, pub inline_decoded_bytes: usize, pub content_reference_bytes: usize, /* private fields */ }
+impl Clone for Limits
+impl Copy for Limits
+impl Debug for Limits
+impl Serialize for Limits
+impl<'de> Deserialize<'de> for Limits
+
+worker/struct.Rpc
+pub struct Rpc<'a> { /* private fields */ }
+pub fn discover(&self, contract: &str) -> Result<Value>
+pub fn get_provider(&self, endpoint: &str) -> Result<Option<Value>>
+pub fn invoke( &self, endpoint: &str, service: &str, method: &str, request: Value, ) -> Result<Value>
+pub fn register_content( &self, path: &Path, endpoint: Option<&str>, options: ContentOptions<'_>, ) -> Result<Value>
+pub fn report_invariant_violation(&self, endpoint: &str) -> Result<bool>
+pub fn subscribe( &self, endpoint: &str, service: &str, method: &str, request: Value, observe: impl FnMut(Value) -> Result<()>, ) -> Result<()>
+pub fn watch( &self, after_revision: u64, after_sequence: u64, observe: impl FnMut(Value) -> Result<()>, ) -> Result<()>
+pub fn with_content<T>( &self, value: &Value, action: impl FnOnce(&mut dyn Read) -> Result<T>, ) -> Result<T>
+
+worker/trait.Package
+pub trait Package: Send + Sync + 'static { // Provided methods fn lifecycle(&self, _ctx: &Context, _stage: Stage<'_>) -> Result<()> { ... } fn invoke(&self, _ctx: &Context, _call: Invocation<'_>) -> Result<Value> { ... } fn contribute( &self, _ctx: &Context, _operation: Contribution, _value: &Value, ) -> Result<Value> { ... } fn migration(&self, _store: &str, _key: &str) -> Result<Value> { ... } }
+
+worker/type.Result
+pub type Result<T> = Result<T, Error>;

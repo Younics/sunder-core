@@ -359,6 +359,14 @@ owners and exact consumer scenarios, deduplicating shared coverage. On a version
 PR, source and test changes also select their owners; SDK changes exercise candidate
 packages and generated templates. Path filters skip unrelated PRs and main pushes.
 
+The [native SDK checks](../../scripts/test/native/README.md) run for the
+`native-sdk`, `sdk` and `all` validation scopes. Each native runner tests
+three matching starters, three mixed-language starters and three headless
+Workers. For each matching starter, `native-template-host` requires an actual
+install, activation, recovery and retirement. The collector verifies the
+archive, content identity, platform and independent TRX evidence for each
+execution before the ordinary aggregate processes the component reports.
+
 The **Verify tests** job runs with `always()` when checks were selected, downloads
 available reports and runs `summarize-core-test-results.mjs <directory> --selection
 artifacts/validation-selection.json --aggregate --component-layout --github-summary`.

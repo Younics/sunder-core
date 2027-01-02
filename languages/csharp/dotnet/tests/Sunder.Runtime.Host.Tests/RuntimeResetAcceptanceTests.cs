@@ -76,8 +76,12 @@ public sealed class RuntimeResetAcceptanceTests
                 Assert.Equal($"/var/tmp/{child}", configuredPaths.RootPath);
                 Assert.True(configuredPaths.IsCanonicalInstalledPath(PackageId, PackageVersion,
                     $"/var/tmp/{child}/installed/{PackageId}/{PackageVersion}"));
-                Assert.Equal(new RuntimePackagePaths($"/private/var/tmp/{child}").ExecutionRuntimeRootsPath,
-                    configuredPaths.ExecutionRuntimeRootsPath);
+                var physical = new RuntimePackagePaths($"/private/var/tmp/{child}");
+                Assert.Equal(physical.ExecutionRuntimeRootsPath, configuredPaths.ExecutionRuntimeRootsPath);
+                Assert.Equal(physical.RootPath, new ExecutionRuntimeStoreLayout(configuredPaths).RuntimeStateRootPath);
+                var key = new string('a', 64);
+                Assert.Equal(PackageProjectionCache.GetRuntimeProjectionRoot(physical.RootPath, key),
+                    PackageProjectionCache.GetRuntimeProjectionRoot(configuredPaths.RootPath, key));
             }
             var configured = OperatingSystem.IsMacOS() && runtimeRoot.StartsWith("/private/var/", StringComparison.Ordinal)
                 ? runtimeRoot["/private".Length..] : runtimeRoot;

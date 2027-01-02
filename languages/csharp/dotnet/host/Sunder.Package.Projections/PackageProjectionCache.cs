@@ -878,9 +878,12 @@ public sealed class PackageProjectionCache
             _ = _layout.GetProcessTreeLeasePath(lease.ProcessTreeLeaseId);
         }
         var expectedPath = _layout.GetLeasePath(lease.ConsumerRole, lease.CacheKey, lease.LeaseId);
+        // A lease written before the cache used physical paths may still name
+        // the trusted /var alias. Never resolve arbitrary links from a lease.
+        var root = Path.GetFullPath(lease.ProjectionRootPath);
         if (!PathsEqual(path, expectedPath)
             || !PathsEqual(
-                lease.ProjectionRootPath,
+                RuntimeOwnedFileSystem.ExpandMacOsSystemAlias(root),
                 _layout.GetProjectionRootPath(lease.ConsumerRole, lease.CacheKey)))
         {
             throw new InvalidDataException("Projection lease path identity is invalid.");
