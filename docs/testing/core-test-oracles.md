@@ -259,7 +259,9 @@ do not acquire a new canonical-byte gate. Existing byte/hash assertions remain.
 The portable App job publishes the Browser shell for a reserved test origin
 and checks its assets, profile storage and QR scanner. The portable .NET job
 checks a generated presentation. These steps run in the existing Linux jobs.
-The shell output stays on the runner.
+The App job retains the installed subset and the Desktop bootstrap for native
+packaging. Hosted settings, service workers and the hosted entry point stay on
+the runner. The default local Browser check removes all temporary output.
 
 For a local run, set `CHROMIUM` to the executable path. Each Chromium check
 starts a fresh profile and serves only the selected files on loopback. The storage and
@@ -269,7 +271,7 @@ dependencies. From the repository root:
 
 ```sh
 dotnet workload install wasm-tools --skip-manifest-update
-CHROMIUM="$CHROMIUM" python3 -B scripts/ci/core_ci.py browser --scope app
+CHROMIUM="$CHROMIUM" python3 -B scripts/ci/core_ci.py browser --scope app --work artifacts/desktop
 dotnet build languages/csharp/dotnet/packages/Sunder.Package.Build -c Release
 CHROMIUM="$CHROMIUM" python3 -B scripts/ci/core_ci.py browser --scope dotnet
 ```

@@ -57,6 +57,14 @@ Only protected-main release runs can reserve tags or publish. GitHub evaluates
 path filters against at most 300 files. Keep version bumps in a small diff for
 large migrations and verify that the expected run started before promotion.
 
+The portable App job publishes the Browser shell once. It stages the files
+selected by `DesktopShell.targets` with the Desktop bootstrap and identifies
+the artifact by run attempt and a digest over ordered file names and SHA-256
+hashes. Unsigned packaging checks and newly built App installers use that same
+input from the current workflow run. Packaging checks every embedded client
+resource in the bundled Supervisor before signing. An independently installed
+Host needs no UI assets. Retry and recovery reuse completed platform artifacts.
+
 ### Configuration ownership
 
 Routine source, package-version and toolchain changes do not require workflow edits:

@@ -401,7 +401,7 @@ def rehearse(output):
         (output / "rehearsal.json").write_text(json.dumps(dict(scope="local-artifact-rehearsal", **plan), indent=2) + "\n")
 
 
-def browser_checks(scope):
+def browser_checks(scope, desktop=None):
     if scope not in ("app", "dotnet"):
         raise ValueError("Browser checks require the app or dotnet scope")
     chrome = os.environ.get("CHROMIUM") or shutil.which("google-chrome") or shutil.which("chromium")
@@ -416,12 +416,15 @@ def browser_checks(scope):
         run("dotnet", "restore", shell, "--locked-mode")
         run("dotnet", "publish", shell, "-c", "Release", "--no-restore", "-p:GeneratePackageOnBuild=false", "-o", temporary)
         run("node", checks / "check-shell.mjs", Path(temporary) / "wwwroot")
+        if desktop is not None:
+            run("pwsh", "-NoProfile", "-File", ROOT / "scripts/release/app-desktop.ps1",
+                "-Root", desktop.resolve(), "-PublishRoot", Path(temporary) / "wwwroot")
     run("node", checks / "check-profiles.mjs", chrome)
     run("node", checks / "check-scanner.mjs", chrome)
     run("node", checks / "check-ui.mjs", chrome)
 
 
-def component_stage(action, scope, *, scenario=None, rid=None):
+def component_stage(action, scope, *, scenario=None, rid=None, work=None):
     """Hosted steps use the same owners as local profiles, with visible boundaries."""
     selected = selection(scope) if action not in ("step-results", "packaging") else None
     output = ROOT / "artifacts/test-results" / scope
@@ -436,7 +439,7 @@ def component_stage(action, scope, *, scenario=None, rid=None):
         if action in ("restore", "build"):
             source(scope, stage=action, scenario=scenario, prepare_node=False)
         elif action == "browser":
-            browser_checks(scope)
+            browser_checks(scope, work)
         elif action == "fixtures":
             if "release-fixtures.junit.xml" in selected["reports"]:
                 oracle("run-release-fixtures-with-results", "--scope", scope, "--results-directory", output / "scripts")
@@ -498,7 +501,7 @@ def main():
     if args.list:
         print(json.dumps(selection(args.scope), indent=2))
     elif args.action in ("restore", "build", "browser", "fixtures", "script-tests", "test", "pack", "interop", "template-consumers", "scenario", "step-results", "packaging"):
-        component_stage(args.action, args.scope, scenario=args.scenario, rid=args.rid)
+        component_stage(args.action, args.scope, scenario=args.scenario, rid=args.rid, work=args.work)
     elif args.action in ("portable", "platform", "official", "candidate"):
         validate(args.action, rid=args.rid, scope=args.scope, partition=args.partition)
     elif args.action == "rehearse":

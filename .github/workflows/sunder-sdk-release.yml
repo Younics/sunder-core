@@ -170,6 +170,8 @@ jobs:
     name: ${{ matrix.job_name }}
     needs: preflight
     if: ${{ !cancelled() && needs.preflight.result == 'success' }}
+    outputs:
+      desktop: ${{ steps.browser_test.outputs.desktop }}
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 120
     defaults:
@@ -232,7 +234,15 @@ jobs:
       - name: Test Browser shell or package presentation
         id: browser_test
         if: matrix.scope == 'app' || matrix.scope == 'dotnet'
-        run: python3 -B scripts/ci/core_ci.py browser --scope "$CI_COMPONENT"
+        run: python3 -B scripts/ci/core_ci.py browser --scope "$CI_COMPONENT" --work artifacts/desktop
+      - name: Retain the checked Desktop client
+        if: matrix.scope == 'app'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sunder-desktop-${{ steps.browser_test.outputs.desktop }}
+          path: artifacts/desktop/
+          if-no-files-found: error
+          retention-days: 90
       - name: Test release and packaging scripts
         id: fixtures_test
         if: matrix.scope == 'repository' || matrix.scope == 'app'
@@ -347,8 +357,8 @@ jobs:
 
   native-consumers:
     name: ${{ matrix.job_name }}
-    needs: [preflight, platform]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.platform.result == 'success' && needs.preflight.outputs.consumer_tests == 'true' }}
+    needs: [preflight, platform, components]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.platform.result == 'success' && needs.components.result == 'success' && needs.preflight.outputs.consumer_tests == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     permissions:
@@ -383,10 +393,18 @@ jobs:
         if: matrix.task == 'official'
         shell: bash
         run: python3 -B scripts/ci/core_ci.py official --scope "$CI_COMPONENT" --rid "$RID"
+      - name: Download the checked Desktop client
+        if: matrix.task == 'packaging'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sunder-desktop-${{ needs.components.outputs.desktop }}
+          path: artifacts/desktop
       - name: Exercise unsigned native packaging
         id: packaging
         if: matrix.task == 'packaging'
         shell: bash
+        env:
+          SUNDER_DESKTOP_ID: ${{ needs.components.outputs.desktop }}
         run: python3 -B scripts/ci/core_ci.py packaging --scope app --rid "$RID"
       - name: Retain native consumer results
         if: always() && (steps.official_tests.outcome == 'success' || steps.official_tests.outcome == 'failure' || steps.official_tests.outcome == 'cancelled' || steps.packaging.outcome == 'success' || steps.packaging.outcome == 'failure' || steps.packaging.outcome == 'cancelled')
@@ -629,8 +647,8 @@ jobs:
 
   package-app:
     name: ${{ matrix.job_name }}
-    needs: [select, prepare-native, package-native]
-    if: ${{ !cancelled() && needs.select.outputs.app_packages == 'true' && needs.prepare-native.result == 'success' && (needs.package-native.result == 'success' || (needs.select.outputs.binary_packages == 'false' && needs.package-native.result == 'skipped')) }}
+    needs: [select, prepare-native, package-native, components]
+    if: ${{ !cancelled() && needs.select.outputs.app_packages == 'true' && needs.prepare-native.result == 'success' && needs.components.result == 'success' && (needs.package-native.result == 'success' || (needs.select.outputs.binary_packages == 'false' && needs.package-native.result == 'skipped')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     environment: sunder-app-signing
@@ -648,6 +666,7 @@ jobs:
       CI_JOB_NAME: ${{ matrix.job_name }}
       VERSION: ${{ matrix.version }}
       RUNTIME: ${{ matrix.rid }}
+      SUNDER_DESKTOP_ID: ${{ needs.components.outputs.desktop }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -672,6 +691,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B scripts/release/native_release.py check app
+      - name: Download the checked Desktop client
+        if: steps.retained.outputs.reuse != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sunder-desktop-${{ needs.components.outputs.desktop }}
+          path: artifacts/desktop
+      - name: Verify the Desktop client before signing setup
+        if: steps.retained.outputs.reuse != 'true'
+        shell: pwsh
+        run: ./scripts/release/app-desktop.ps1 -Root artifacts/desktop
       - name: Install Velopack CLI
         if: steps.retained.outputs.reuse != 'true'
         shell: pwsh

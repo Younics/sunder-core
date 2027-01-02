@@ -222,13 +222,16 @@ appearance, pins and pane layout for this Host in private storage. A failed
 save leaves changes in this window only. Open a new window before trying
 again. The local workspace has no access to the browser's saved pairings.
 
-To try this build, publish `languages/csharp/dotnet/host/Sunder.Browser`
-in Release to a clean directory. Build the matching `Sunder.App` in Release
-with `-p:SunderDesktopShellRoot=<absolute path to the published wwwroot>`.
-This also builds the bundled `Sunder.Host.Supervisor` with the same property.
-Only use trusted, matching publish output. The build embeds a fixed selection
-of files and a separate Desktop entry point. The hosted entry point and
-service worker are excluded. The normal build omits this preview.
+The installers carry the checked client inside the bundled Supervisor.
+To build it locally, install `wasm-tools`, set `CHROMIUM` to a supported
+Chromium executable and run `python3 -B scripts/ci/core_ci.py browser --scope
+app --work artifacts/desktop` with an unused output directory. The App
+packaging scripts use that directory. For a development build, pass
+`-p:SunderDesktopShellRoot=<absolute path to artifacts/desktop>` to the
+matching `Sunder.App` Release build. Only use trusted, matching output.
+The build embeds a fixed selection of files and a separate Desktop entry
+point. It excludes the hosted entry point and service worker. Ordinary
+development builds without that property keep their native startup.
 
 The primary launcher verifies the bundled and installed Host files while
 Avalonia starts. On Windows, it opens up to eight files concurrently and

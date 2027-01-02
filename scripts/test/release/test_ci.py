@@ -34,7 +34,15 @@ class CiMetadataTests(unittest.TestCase):
             self.assertEqual(["check-shell.mjs", "check-profiles.mjs", "check-scanner.mjs", "check-ui.mjs"],
                              [cmd[1].name for cmd in (assets, profiles, scanner, ui)])
             run.reset_mock()
-            core_ci.browser_checks("dotnet")
+            desktop = Path("artifacts/desktop")
+            core_ci.browser_checks("app", desktop)
+            calls = [call.args for call in run.call_args_list]
+            self.assertEqual(7, len(calls))
+            self.assertEqual(("pwsh", "-NoProfile", "-File", core_ci.ROOT / "scripts/release/app-desktop.ps1",
+                              "-Root", desktop.resolve(), "-PublishRoot", calls[2][-1]), calls[3])
+            self.assertFalse(calls[2][-1].parent.exists())
+            run.reset_mock()
+            core_ci.browser_checks("dotnet", desktop)
             run.assert_called_once_with("node", core_ci.ROOT / "scripts/test/browser/check-presentation.mjs", "browser path")
             with self.assertRaises(ValueError):
                 core_ci.browser_checks("host")

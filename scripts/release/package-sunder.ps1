@@ -48,6 +48,10 @@ if ($null -eq $vpk) {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $projectPath = Join-Path $repoRoot "languages\csharp\dotnet\host\Sunder.App\Sunder.App.csproj"
+$desktopRoot = Join-Path $repoRoot "artifacts\desktop"
+if (-not (Test-Path -LiteralPath $desktopRoot -PathType Container)) {
+    throw "Prepare artifacts/desktop with scripts/ci/core_ci.py browser --scope app --work artifacts/desktop before packaging."
+}
 $artifactRoot = if ([System.IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot } else { Join-Path $repoRoot $OutputRoot }
 $publishDir = Join-Path $artifactRoot "publish\sunder\$Runtime"
 $velopackChannel = "app-$Runtime-$Channel"
@@ -222,6 +226,7 @@ $publishArgs = @(
     "-p:RestoreLockedMode=false",
     "-p:NuGetLockFilePath=obj/packages.$Runtime.lock.json",
     "-p:PublishSingleFile=false",
+    "-p:SunderDesktopShellRoot=$desktopRoot",
     "-o", $publishDir
 )
 
@@ -230,6 +235,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed for runtime $Runtime."
 }
 
+& "$PSScriptRoot/app-desktop.ps1" -Root $desktopRoot -Assembly "$publishDir/RuntimeHost/Sunder.Host.Supervisor.dll"
 $publishedSettingsPath = Join-Path $publishDir "appsettings.json"
 $publishedSettings = Get-Content -LiteralPath $publishedSettingsPath -Raw | ConvertFrom-Json
 $publishedSettings.Updates.IncludePrerelease = [bool]$IncludePrereleaseUpdates

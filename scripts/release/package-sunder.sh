@@ -298,6 +298,11 @@ fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 project_path="$repo_root/languages/csharp/dotnet/host/Sunder.App/Sunder.App.csproj"
+desktop_root="$repo_root/artifacts/desktop"
+if [[ ! -d "$desktop_root" ]]; then
+  echo "Prepare artifacts/desktop with scripts/ci/core_ci.py browser --scope app --work artifacts/desktop before packaging." >&2
+  exit 1
+fi
 if [[ "$output_root" = /* ]]; then
   artifact_root="$output_root"
 else
@@ -448,8 +453,10 @@ dotnet publish "$project_path" \
   -p:NuGetLockFilePath="obj/packages.$runtime.lock.json" \
   -p:PublishSingleFile=false \
   -p:SunderPackageDesktopApp=true \
+  -p:SunderDesktopShellRoot="$desktop_root" \
   -o "$publish_dir"
 
+pwsh -NoProfile -File "$script_dir/app-desktop.ps1" -Root "$desktop_root" -Assembly "$publish_dir/RuntimeHost/Sunder.Host.Supervisor.dll"
 published_settings="$publish_dir/appsettings.json"
 published_settings_temp="$published_settings.$$.tmp"
 jq \

@@ -118,6 +118,29 @@ test("portable App and .NET jobs qualify the Browser without configuring a deplo
   }
   assert.match(tools, /dotnet workload install wasm-tools --skip-manifest-update/u);
   assert.match(checks, /core_ci.py browser --scope "\$CI_COMPONENT"/u);
+  assert.match(checks, /--work artifacts\/desktop/u);
+  const retain = workflowStep(jobs.components, "Retain the checked Desktop client");
+  assert.match(retain, /if: matrix.scope == 'app'/u);
+  assert.match(retain, /name: sunder-desktop-\$\{\{ steps.browser_test.outputs.desktop \}\}/u);
+  assert.match(jobs.components, /desktop: \$\{\{ steps.browser_test.outputs.desktop \}\}/u);
+  for (const job of ["native-consumers", "package-app"]) {
+    assert.ok(dependencies(job).includes("components"));
+    const fetch = workflowStep(jobs[job], "Download the checked Desktop client");
+    assert.match(fetch, /name: sunder-desktop-\$\{\{ needs.components.outputs.desktop \}\}/u);
+    assert.match(fetch, /path: artifacts\/desktop/u);
+    assert.match(jobs[job], /SUNDER_DESKTOP_ID: \$\{\{ needs.components.outputs.desktop \}\}/u);
+  }
+  const signed = jobs["package-app"];
+  const download = workflowStep(signed, "Download the checked Desktop client");
+  const verify = workflowStep(signed, "Verify the Desktop client before signing setup");
+  for (const step of [download, verify]) {
+    assert.match(step, /if: steps.retained.outputs.reuse != 'true'/u);
+    assert.doesNotMatch(step, /continue-on-error/u);
+  }
+  assert.match(verify, /app-desktop\.ps1 -Root artifacts\/desktop/u);
+  assert.ok(signed.indexOf(download) < signed.indexOf(verify));
+  assert.ok(signed.indexOf(verify) < signed.indexOf("Azure login for Windows signing"));
+  assert.ok(signed.indexOf(verify) < signed.indexOf("Configure Apple signing and notarization"));
   assert.ok(jobs.components.indexOf(tools) < jobs.components.indexOf(checks));
   assert.ok(jobs.components.indexOf(checks) < jobs.components.indexOf("core_ci.py pack"));
   assert.doesNotMatch(jobs.platform + jobs["native-consumers"], /wasm-tools/u);
@@ -161,6 +184,7 @@ test("native promotion and SDK staging both wait for every selected native build
     const needs = state({ work: "true", native_count: count, native_build_count: count,
       app_packages: String(app), binary_packages: String(binary) });
     needs.validation.result = "success";
+    needs.components.result = "success";
     const builds = ["prepare-native"];
     if (binary) builds.push("package-native");
     if (app) builds.push("package-app");
@@ -254,7 +278,7 @@ test("native validation preserves all partitions, vendor runtimes and the six-ru
   for (const name of ["platform", "components", "native-consumers", "package-consumers"]) {
     assert.ok(dependencies("validation").includes(name), `Missing validation prerequisite: ${name}`);
   }
-  assert.deepEqual(dependencies("native-consumers"), ["preflight", "platform"]);
+  assert.deepEqual(dependencies("native-consumers"), ["preflight", "platform", "components"]);
   for (const name of ["platform", "native-consumers", "package-native", "package-app"]) assert.match(jobs[name], /max-parallel: 6/u);
   assert.match(jobs.platform, /--partition "\$NATIVE_PARTITION"/u);
   assert.match(jobs["native-consumers"], /core_ci.py official --scope[^\n]+--rid/u);
@@ -274,6 +298,7 @@ test("native validation preserves all partitions, vendor runtimes and the six-ru
   assert.ok(jobs.platform.indexOf(browser) < jobs.platform.indexOf("Build and test selected native component"));
   const smoke = await owned("scripts/test/release/smoke-app-packaging.sh");
   assert.match(smoke, /--strict-release/u);
+  assert.match(smoke, /SunderDesktopShellRoot[\s\S]+app-desktop\.ps1[\s\S]+-Assembly/u);
   assert.match(smoke, /create-sunder-dmg.sh/u);
   const diagnostics = workflowStep(jobs.platform, "Retain process preflight diagnostics");
   assert.match(diagnostics, /continue-on-error: true/u);
@@ -357,6 +382,12 @@ test("strict App packaging retains signing notarization mounted-DMG inspection a
   assert.doesNotMatch(feeds, /"upload", "github"/u);
   const shell = await owned("scripts/release/package-sunder.sh");
   const powershell = await owned("scripts/release/package-sunder.ps1");
+  const verify = workflowStep(source, "Verify the Desktop client before signing setup");
+  assert.match(verify, /steps.retained.outputs.reuse != 'true'/u);
+  assert.ok(source.indexOf(verify) < source.indexOf("Azure login"));
+  for (const script of [shell, powershell]) {
+    assert.match(script, /SunderDesktopShellRoot=[^\n]+[\s\S]+app-desktop\.ps1[^\n]+-Assembly [^\n]+RuntimeHost\/Sunder.Host.Supervisor\.dll/u);
+  }
   assert.match(powershell, /Get-AuthenticodeSignature[\s\S]+System.Management.Automation.SignatureStatus\]::Valid/u);
   assert.match(powershell, /SignerCertificate.Subject -cne \$WindowsPublisherSubject/u);
   const central = await owned("languages/csharp/dotnet/Directory.Packages.props");

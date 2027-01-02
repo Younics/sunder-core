@@ -11,6 +11,8 @@ case "$(uname -s)" in
     git diff --exit-code -- ':(glob)languages/csharp/dotnet/**/packages.lock.json'
     test -f "$work/velopack/stable/$1/Sunder-app-$1-stable.AppImage"
     test -f "$work/velopack/stable/$1/Sunder-$version-app-$1-stable-full.nupkg"
+    pwsh -NoProfile -File scripts/test/release/smoke-desktop.ps1 \
+      -Assembly "$work/publish/sunder/$1/RuntimeHost/Sunder.Host.Supervisor.dll"
     host_version="$(dotnet msbuild languages/csharp/dotnet/host/Sunder.Host.Supervisor/Sunder.Host.Supervisor.csproj -getProperty:Version)"
     python3 -B scripts/test/release/smoke-host.py "$work/publish/sunder/$1/RuntimeHost" --expected-version "$host_version"
     cli_version="$(dotnet msbuild languages/csharp/dotnet/host/Sunder.Cli/Sunder.Cli.csproj -getProperty:Version)"
@@ -24,7 +26,10 @@ case "$(uname -s)" in
     dotnet publish "$project" -c Release -r "$1" --self-contained true \
       -p:RestoreLockedMode=false -p:NuGetLockFilePath="obj/packages.$1.lock.json" \
       -p:IncludeSourceRevisionInInformationalVersion=false -p:SunderPackageDesktopApp=true \
+      -p:SunderDesktopShellRoot="$root/artifacts/desktop" \
       -o "$work/publish/RuntimeHost"
+    pwsh -NoProfile -File scripts/release/app-desktop.ps1 -Root "$root/artifacts/desktop" \
+      -Assembly "$work/publish/RuntimeHost/Sunder.Host.Supervisor.dll"
     python3 -B scripts/release/native_release.py check-bundled-host --directory "$work/publish" --rid "$1"
     icon="$(bash scripts/release/macos/create-icon.sh "$work/icons")"
     bash scripts/release/macos/bundle-host.sh "$work/publish" "$icon" \
