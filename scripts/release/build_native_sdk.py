@@ -47,7 +47,11 @@ def system_libraries(messages, abi):
         raise ValueError("Expected the compiler's native-static-libs report")
     links = []
     for flag in rows[0].split():
-        if abi == "msvc" and re.fullmatch(r"[a-zA-Z0-9_.-]+\.lib", flag, re.IGNORECASE):
+        if abi == "msvc" and flag.lower() == "/defaultlib:libcmt":
+            # rustc reports the static release CRT as an MSVC directive.
+            # CMake consumes library names, never arbitrary linker switches.
+            links.append("libcmt.lib")
+        elif abi == "msvc" and re.fullmatch(r"[a-zA-Z0-9_.-]+\.lib", flag, re.IGNORECASE):
             links.append(flag)
         elif abi != "msvc" and re.fullmatch(r"-l[a-zA-Z0-9_.-]+", flag):
             links.append(flag[2:])

@@ -51,6 +51,13 @@ class NativeSdkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unconditional"):
             packages.native_packages(self.root)
 
+    def test_msvc_static_crt_directive_becomes_a_library_without_accepting_other_switches(self):
+        report = "note: native-static-libs: kernel32.lib ntdll.lib /defaultlib:libcmt\n"
+        self.assertEqual("kernel32.lib;ntdll.lib;libcmt.lib", sdk.cmake.system_libraries(report, "msvc"))
+        for flag in ("/defaultlib:msvcrt", "/defaultlib:../../other", "/nodefaultlib"):
+            with self.assertRaisesRegex(ValueError, "Unsupported native link"):
+                sdk.cmake.system_libraries(report.replace("/defaultlib:libcmt", flag), "msvc")
+
     def test_tool_zip_runs_only_the_declared_entry_and_rejects_replaced_inputs(self):
         binary = self.root / "sunder-native"
         binary.write_bytes(b"synthetic distribution")
