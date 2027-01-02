@@ -116,7 +116,7 @@ internal static class Starter
                 "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=/package"
                 "-ffile-prefix-map=${Sunder_INCLUDE_DIR}=/sunder/include")
               if(APPLE)
-                target_link_options(worker PRIVATE -Wl,-dead_strip,-reproducible $<$<CONFIG:Release>:-Wl,-no_uuid>)
+                target_link_options(worker PRIVATE -fuse-ld=lld -Wl,-dead_strip $<$<CONFIG:Release>:-Wl,-S,-x>)
               else()
                 # Linked objects can carry debug paths even in Release builds.
                 target_link_options(worker PRIVATE $<$<CONFIG:Release>:-s>)
@@ -131,6 +131,7 @@ internal static class Starter
     private static string Guide(Definition project)
     {
         var lines = new List<string> { $"- `sunder-native` {project.ToolVersion} and the `sunder` CLI for local development." };
+        lines.Add("- On macOS, install the Xcode command line tools and put LLVM's `ld64.lld` on PATH.");
         if (project.UsesRust) lines.Add("- Rust 1.88 or newer with Cargo. Review and commit `Cargo.lock` after the first build.");
         if (project.Ui?.Language == "rust") lines.Add("- The Wasm standard library: `rustup target add wasm32-unknown-unknown`.");
         if (project.Worker != "rust")

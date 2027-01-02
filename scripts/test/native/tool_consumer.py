@@ -49,7 +49,7 @@ def tools(work, *, rust):
         # Some systems install Node and the C toolchain together in /usr/bin.
         folder = work / ("rust-tools" if rust else "c-tools")
         folder.mkdir()
-        names = ("ar as basename cc c++ clang clang++ cmake cut dirname env gcc g++ git ld ld.lld libtool "
+        names = ("ar as basename cc c++ clang clang++ cmake cut dirname env gcc g++ git ld ld.lld ld64.lld libtool "
                  "lipo ninja nm objcopy objdump ranlib readlink sed sh strip sw_vers uname wasm-ld xcode-select xcrun").split()
         # Debian's Clang driver invokes wasm-ld-<major> even when launched
         # through the unversioned clang symlink.
@@ -260,6 +260,12 @@ def test(args, work):
                 run(tool, settings, root, "build", "--locked", failure="Missing Cargo.lock")
             checked = run(tool, settings, root, "test")
             require(checked["testsPassed"] == 4, "Expected four service tests")
+            if sys.platform == "darwin" and worker == view:
+                image = Path(checked["development"]) / "payload/runtime" / args.rid / "bin/worker"
+                uuid = subprocess.check_output(["dwarfdump", "--uuid", image], text=True, timeout=30)
+                require(re.match(r"UUID: [0-9A-Fa-f-]{36} ", uuid), "Missing Worker UUID")
+                if args.rid == "osx-arm64":
+                    subprocess.run(["codesign", "--verify", "--strict", image], check=True, timeout=30)
             if rust:
                 crate_consumer.check(root / "Cargo.lock", version, args.crate_sha256)
             first = run(tool, settings, root, "pack", "--locked")

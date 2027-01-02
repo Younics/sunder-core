@@ -138,10 +138,9 @@ internal sealed class Compiler(NativeProject project, CancellationToken token)
             }
             else if (!wasm && OperatingSystem.IsMacOS())
             {
-                // Even with -reproducible, Apple ld can vary LC_UUID between
-                // clean links. Omit it on stripped release Workers, before
-                // the linker signs the image. Never patch a signed binary.
-                flags += "\u001f-Clink-arg=-Wl,-reproducible,-no_uuid";
+                // macOS requires LC_UUID. LLD computes it from the linked
+                // contents and final name, independent of temporary paths.
+                flags += "\u001f-Clink-arg=-fuse-ld=lld\u001f-Clink-arg=-Wl,-S,-x,-final_output,worker";
             }
             info.Environment["CARGO_ENCODED_RUSTFLAGS"] = flags;
         }

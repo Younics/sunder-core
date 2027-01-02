@@ -592,8 +592,11 @@ jobs:
           test -f "$(brew --prefix zstd)/lib/libzstd.dylib"
           if ! test -x "$lld/wasm-ld"; then brew install --force-bottle --ignore-dependencies lld@20; fi
           "$lld/wasm-ld" --version
+          "$lld/ld64.lld" --version
           PATH="$lld:$PATH" "$llvm/clang" --target=wasm32-unknown-unknown -nostdlib -Wl,--no-entry \
             -x c /dev/null -o "$RUNNER_TEMP/link.wasm"
+          echo 'int main(void) { return 0; }' | PATH="$lld:$PATH" cc -fuse-ld=lld -x c - -o "$RUNNER_TEMP/link-test"
+          "$RUNNER_TEMP/link-test"
           echo "SUNDER_WASM_CC=$llvm/clang" >> "$GITHUB_ENV"
           echo "SUNDER_WASM_CXX=$llvm/clang++" >> "$GITHUB_ENV"
           echo "$lld" >> "$GITHUB_PATH"
