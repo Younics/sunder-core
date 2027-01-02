@@ -1,0 +1,13 @@
+[package]
+name = "sunder-c"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+sunder = { package = "younics-sunder-sdk", path = "..", version = "=1.0.0" }

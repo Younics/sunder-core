@@ -30,6 +30,7 @@ languages/typescript/node/packages/*/dist/
 languages/typescript/node/packages/*/dist-test/
 languages/typescript/node/fixtures/*/dist/
 languages/typescript/node/.cache/
+languages/rust/target/
 
 # MSTest test Results
 [Tt]est[Rr]esult*/
