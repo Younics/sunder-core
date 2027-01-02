@@ -70,6 +70,11 @@ The project records the required tool version in `sunder.package.json` and
 selects exact SDK versions in `Cargo.toml` or `CMakeLists.txt`. Upgrade these
 deliberately and review the resulting dependency and content changes.
 
+On macOS, the release starter omits the optional Mach-O build UUID so a
+clean rebuild can keep the same content identity. The linker still signs
+the image on Apple Silicon. Use a separate debug build for workflows
+that pair crash reports with symbols by UUID.
+
 ## Run and change the greeting
 
 Use a Sunder CLI and Host that support manifest V3 and `native-worker.v1`.

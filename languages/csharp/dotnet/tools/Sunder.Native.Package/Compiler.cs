@@ -138,9 +138,10 @@ internal sealed class Compiler(NativeProject project, CancellationToken token)
             }
             else if (!wasm && OperatingSystem.IsMacOS())
             {
-                // Keep the build UUID and ad hoc signature independent of
-                // the temporary object paths and timestamps used by the linker.
-                flags += "\u001f-Clink-arg=-Wl,-reproducible";
+                // Even with -reproducible, Apple ld can vary LC_UUID between
+                // clean links. Omit it on stripped release Workers, before
+                // the linker signs the image. Never patch a signed binary.
+                flags += "\u001f-Clink-arg=-Wl,-reproducible,-no_uuid";
             }
             info.Environment["CARGO_ENCODED_RUSTFLAGS"] = flags;
         }

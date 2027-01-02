@@ -116,7 +116,7 @@ internal static class Starter
                 "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=/package"
                 "-ffile-prefix-map=${Sunder_INCLUDE_DIR}=/sunder/include")
               if(APPLE)
-                target_link_options(worker PRIVATE -Wl,-dead_strip,-reproducible)
+                target_link_options(worker PRIVATE -Wl,-dead_strip,-reproducible $<$<CONFIG:Release>:-Wl,-no_uuid>)
               else()
                 # Linked objects can carry debug paths even in Release builds.
                 target_link_options(worker PRIVATE $<$<CONFIG:Release>:-s>)
