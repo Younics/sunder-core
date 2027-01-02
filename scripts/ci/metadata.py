@@ -55,6 +55,8 @@ def toolchains(root=ROOT, packaging=False):
         if (client["packageId"] != "microsoft.artifactsigning.client"
                 or not re.fullmatch(r"[0-9a-f]{64}", client["sha256"])):
             raise ValueError("Invalid Windows signing client pin")
+        if not re.fullmatch(r"[0-9a-f]{64}", tooling.get("windowsPublisherSubjectSha256", "")):
+            raise ValueError("Invalid Windows publisher subject pin")
         result.update(velopack=versions[0], signing_client=client["version"])
     if any(not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) for value in result.values()):
         raise ValueError("Toolchain versions must be exact")

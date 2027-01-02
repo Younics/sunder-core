@@ -423,41 +423,49 @@ def verify_retained(store, info, directory, plan, row):
     return store.verify(info["id"], files)
 
 
+def retain(store, row, source, folder, plan_name):
+    """Reserve an immutable tag, then fill missing evidence and uploads without replacing bytes."""
+    try:
+        store.api("git/refs", "POST", dict(ref="refs/tags/" + row["tag"], sha=source))
+    except (ValueError, subprocess.TimeoutExpired):
+        pass
+    c.remote_tag(row["tag"], source)
+    info = store.create(source, row["name"] + " " + row["version"])
+    old = {item["name"]: item for item in info["assets"]}
+    c.require(old.keys() <= {p.name for p in folder.iterdir()} | assets.EVIDENCE, "Unexpected retained package assets")
+    for name in assets.EVIDENCE & old.keys():
+        store.download(old[name], folder / name)
+    if not assets.EVIDENCE <= old.keys():
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            for path in folder.iterdir():
+                if path.name not in assets.EVIDENCE:
+                    shutil.copyfile(path, work / path.name)
+            env = dict(os.environ, GITHUB_RELEASE_ID=str(info["id"]))
+            subprocess.run(bash_runtime.command(ROOT / "scripts/release/generate-release-evidence.sh", work,
+                "sunder-core=" + source), env=env, check=True)
+            for name in assets.EVIDENCE - old.keys():
+                shutil.copyfile(work / name, folder / name)
+    if info["draft"]:
+        # All files named by the evidence (including any signature bundle)
+        # must be recoverable before the first immutable evidence upload.
+        others = sorted(path for path in folder.iterdir() if path.name != plan_name and path.name not in assets.EVIDENCE)
+        store.upload(info["id"], [folder / plan_name, *others, *(folder / name for name in sorted(assets.EVIDENCE))])
+    return info
+
+
 def stage(plan, candidate, directory):
     source_guard(plan)
     for row in selected(plan):
         store = store_for(row)
         folder = release_directory(directory, row)
         folder.mkdir(parents=True, exist_ok=True)
-        # Query ref creation through the transport's exact readback, never move it.
-        try:
-            store.api("git/refs", "POST", dict(ref="refs/tags/" + row["tag"], sha=plan["artifactSourceCommit"]))
-        except (ValueError, subprocess.TimeoutExpired):
-            pass
-        c.remote_tag(row["tag"], plan["artifactSourceCommit"])
-        info = store.create(plan["artifactSourceCommit"], row["name"] + " " + row["version"])
         shutil.copyfile(candidate / row["archive"], folder / row["archive"])
         c.write_new(folder / PLAN, plan)
         catalog = candidate / "sunder-platform-contracts.v1.json"
         if row["name"] == "Sunder.Sdk.Stacks" and catalog.exists():
             shutil.copyfile(catalog, folder / catalog.name)
-        # Keep original evidence on an interrupted upload; only generate missing files.
-        old = {item["name"]: item for item in info["assets"]}
-        for name in assets.EVIDENCE & old.keys():
-            store.download(old[name], folder / name)
-        if not assets.EVIDENCE <= {path.name for path in folder.iterdir()}:
-            with tempfile.TemporaryDirectory() as temporary:
-                work = Path(temporary)
-                for path in folder.iterdir():
-                    if path.name not in assets.EVIDENCE:
-                        shutil.copyfile(path, work / path.name)
-                env = dict(os.environ, GITHUB_RELEASE_ID=str(info["id"]))
-                subprocess.run(bash_runtime.command(ROOT / "scripts/release/generate-release-evidence.sh", work,
-                    "sunder-core=" + plan["artifactSourceCommit"]), env=env, check=True)
-                for name in assets.EVIDENCE - {path.name for path in folder.iterdir()}:
-                    shutil.copyfile(work / name, folder / name)
-        if info["draft"]:
-            store.upload(info["id"], [folder / PLAN, *[path for path in folder.iterdir() if path.name != PLAN]])
+        info = retain(store, row, plan["artifactSourceCommit"], folder, PLAN)
         verify_retained(store, info, folder, plan, row)
 
 

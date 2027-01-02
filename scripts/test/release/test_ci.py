@@ -271,6 +271,8 @@ class CiMetadataTests(unittest.TestCase):
             self.assertEqual(("11.0.100", "26.1.0", "12.0.0", "2.3.4"), tuple(result[key] for key in ("dotnet", "node", "npm", "velopack")))
             tooling = json.loads((root / "eng/release/tooling.json").read_text())
             self.assertEqual(tooling["windowsSigningClient"]["version"], result["signing_client"])
+            (root / "eng/release/tooling.json").write_text(json.dumps(dict(tooling, windowsPublisherSubjectSha256="")))
+            with self.assertRaisesRegex(ValueError, "publisher subject"): metadata.toolchains(root, packaging=True)
             tooling["windowsSigningClient"]["sha256"] = "truncated"
             (root / "eng/release/tooling.json").write_text(json.dumps(tooling))
             with self.assertRaisesRegex(ValueError, "signing client"): metadata.toolchains(root, packaging=True)

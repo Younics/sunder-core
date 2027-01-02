@@ -77,6 +77,10 @@ class GitHubReleaseTests(unittest.TestCase):
                     runId="123", workflowRef=native_release.WORKFLOW_REF)
         (root / native_release.PLAN).write_bytes(release.c.canonical(plan))
         names.append(native_release.PLAN)
+        return self.evidence(root, store, names)
+
+    @staticmethod
+    def evidence(root, store, names):
         artifacts = []
         for name in names:
             size, digest = release.file_identity(root / name)

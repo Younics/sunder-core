@@ -467,7 +467,8 @@ export function summarizeResults(directory, model, options = {}) {
       const required = model.componentScopes === undefined
         ? options.componentLayout ? ["preflight", "components", "cross-language", "templates", "native"] : ["build-test-pack", "native"]
         : ["preflight", "components", ...(nativeRequired ? ["platform"] : []),
-          ...(model.nativeSdk ? ["sdk-inputs", "sdk-platform"] : []),
+          ...(model.nativeSdk ? ["sdk-inputs", "sdk-build", "sdk-platform"] : []),
+          ...(model.nativeSdk && results.select?.outputs?.sign_tool === "true" ? ["sign-sdk"] : []),
           ...(owners.some(owner => ["host", "app"].includes(owner)) ? ["native-consumers"] : []),
           ...(model.selectedScenarios.length ? ["package-consumers"] : [])];
       for (const name of required) {

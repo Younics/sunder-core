@@ -103,10 +103,90 @@ test("selection is toolchain-free and PR checks never receive a write-capable jo
     assert.match(jobs[name], /select_releases.py select/u);
     assert.doesNotMatch(jobs[name], /setup-dotnet|setup-node|\.github\/actions\/setup|npm (?:ci|install|pack)|dotnet (?:restore|build|test)/u);
   }
-  for (const name of ["components", "platform", "native-consumers", "package-consumers", "validation"]) {
+  for (const name of ["components", "platform", "native-consumers", "package-consumers", "sdk-inputs", "sdk-build", "sdk-platform", "validation"]) {
     assert.match(jobs[name], /contents: read/u);
     assert.doesNotMatch(jobs[name], /contents: write|environment:|secrets\.|id-token:/u);
   }
+});
+
+test("native tools cross a protected signing job and return to unprivileged native consumers", () => {
+  const build = jobs["sdk-build"], signing = jobs["sign-sdk"], consumers = jobs["sdk-platform"];
+  assert.match(build, /&sdk-cmake[\s\S]+install --yes cmake ninja-build[\s\S]+native_sdk\.py build/u);
+  assert.match(consumers, /\*sdk-cmake[\s\S]+native_sdk\.py consumers/u);
+  assert.match(signing, /environment: sunder-app-signing/u);
+  assert.doesNotMatch(signing, /contents: write|native_sdk\.py (?:consumers|build|host)|sunder-native(?:\.exe)? --version|npm ci|cargo (?:build|install)|dotnet (?:build|publish)/u);
+  assert.ok(signing.indexOf("native_sdk.py sign-input") < signing.indexOf("Azure login"));
+  assert.ok(signing.indexOf("native_sdk.py sign-input") < signing.indexOf("Configure Apple signing"));
+  assert.ok(signing.indexOf("native_sdk.py sign-output") < signing.indexOf("notarytool submit"));
+  assert.ok(signing.indexOf("notarytool submit") < signing.indexOf("actions/upload-artifact"));
+  assert.match(signing, /jq -e '\.status == "Accepted"'/u);
+  assert.match(signing, /codesign --force --options runtime --timestamp[\s\S]+--identifier com\.younics\.sunder\.native[\s\S]+--entitlements scripts\/release\/macos\/native-tool\.entitlements\.plist/u);
+  assert.ok(signing.includes('grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"'));
+  assert.match(signing, /sign-native-tool.ps1 artifacts\/native-sdk\/sunder-native.exe/u);
+  assert.equal(signing.match(/steps\.verified\.outputs\.unsigned/gu)?.length, 2);
+  assert.ok(signing.includes("SDK_SIGNED_EXECUTABLE_SHA256: ${{ steps.win.outputs.signed || steps.mac.outputs.signed }}"));
+  for (const rid of ["win-x64", "win-arm64", "osx-x64", "osx-arm64", "linux-x64", "linux-arm64"]) {
+    assert.ok(build.includes(`${rid}: \${{ steps.build.outputs.${rid} }}`));
+    assert.equal(signing.includes(`${rid}: \${{ steps.pack.outputs.${rid} }}`), !rid.startsWith("linux-"));
+  }
+  for (const job of [signing, consumers]) assert.ok(job.includes("SDK_BUILD_SHA256: ${{ needs.sdk-build.outputs[matrix.rid] }}"));
+  assert.ok(consumers.includes("SDK_SIGNED_SHA256: ${{ needs.sign-sdk.outputs[matrix.rid] }}"));
+  assert.ok(jobs.validation.includes("SDK_SIGNATURES: ${{ toJSON(needs.sign-sdk.outputs) }}"));
+  const needs = state({ work: "true", sign_tool: "true" });
+  needs.preflight = { result: "success", outputs: { native_sdk: "true", sign_tool: "true" } };
+  assert.equal(mayRun("sdk-inputs", needs), true);
+  needs["sdk-inputs"].result = "success";
+  assert.equal(mayRun("sdk-build", needs), true);
+  needs["sdk-build"].result = "success";
+  assert.equal(mayRun("sign-sdk", needs), true);
+  for (const result of ["success", "failure", "cancelled", "skipped"]) {
+    needs["sign-sdk"].result = result;
+    assert.equal(mayRun("sdk-platform", needs), result === "success");
+  }
+  needs.select.result = "skipped";
+  needs.preflight.outputs.sign_tool = "";
+  assert.equal(mayRun("sign-sdk", needs), false);
+  assert.equal(mayRun("sdk-platform", needs), true);
+  needs["sdk-build"].result = "failure";
+  assert.equal(mayRun("sdk-platform", needs), false);
+});
+
+test("native SDK publication waits for all selected releases and confines Rust credentials to exact uploads", () => {
+  const publisher = jobs["publish-sdk"];
+  const needs = state({ work: "true", sdk_publication: "true", selected_count: "1", native_count: "1" });
+  for (const name of dependencies("publish-sdk")) needs[name].result = "success";
+  assert.equal(mayRun("publish-sdk", needs), true);
+  for (const name of dependencies("publish-sdk")) {
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      needs[name].result = result;
+      assert.equal(mayRun("publish-sdk", needs), false, `${name}: ${result}`);
+    }
+    needs[name].result = "success";
+  }
+  const recovered = state({ sdk_publication: "true", sdk_recover: "true" });
+  assert.equal(mayRun("publish-sdk", recovered), true);
+  recovered.select.outputs.sdk_recover = "false";
+  assert.equal(mayRun("publish-sdk", recovered), false);
+  assert.match(publisher, /environment: sunder-core-release/u);
+  assert.match(publisher, /attestations: write/u);
+  assert.match(publisher, /subject-checksums: artifacts\/native-sdk\/subjects.txt/u);
+  assert.match(publisher, /name: sunder-tested-native-sdk-\$\{\{ needs.validation.outputs.qualification \}\}/u);
+  assert.doesNotMatch(publisher, /cargo (?:package|publish|build|install)|native_sdk\.py |npm (?:ci|install)|dotnet (?:build|publish)|--clobber/u);
+  const bootstrap = workflowStep(publisher, "Bootstrap sunder-sdk once");
+  const trusted = workflowStep(publisher, "Publish the retained crate");
+  assert.match(bootstrap, /outputs.credential == 'bootstrap' && github.event_name == 'workflow_dispatch' && inputs.scope == 'native-sdk'/u);
+  assert.match(bootstrap, /secrets\.CRATES_IO_BOOTSTRAP_TOKEN/u);
+  assert.match(trusted, /outputs.credential == 'trusted'/u);
+  assert.match(trusted, /steps\.rust-login\.outputs\.token/u);
+  for (const step of [bootstrap, trusted]) {
+    assert.match(step, /native_sdk_release\.py publish/u);
+    assert.doesNotMatch(step, /GH_TOKEN|actions\/checkout|uses:/u);
+  }
+  assert.doesNotMatch(workflow.replace(bootstrap, "").replace(trusted, ""), /CARGO_REGISTRY_TOKEN|CRATES_IO_BOOTSTRAP_TOKEN|rust-login\.outputs\.token/u);
+  const order = ["py prepare", "actions/attest-build-provenance@", "py stage", "py recover", "py authorize", bootstrap,
+    "rust-lang/crates-io-auth-action@", trusted, "py finalize"];
+  const positions = order.map(step => publisher.indexOf(step));
+  assert.ok(positions.every((p, index) => p >= 0 && (!index || p > positions[index - 1])), positions.join(", "));
 });
 
 test("portable App and .NET jobs qualify the Browser without configuring a deployment", () => {

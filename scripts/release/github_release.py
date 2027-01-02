@@ -22,6 +22,7 @@ import bash_runtime
 ROOT = Path(__file__).resolve().parents[2]
 RIDS = tuple(row["rid"] for row in platforms()["include"])
 EVIDENCE = {"SHA256SUMS", "release-provenance.json", "release-sbom.spdx.json", "toolchain.txt"}
+NATIVE_SDK_STREAMS = ("crate-sunder-sdk", "cmake-sunder", "tool-sunder-native")
 MAX_ASSET = 2 * 1024 ** 3
 
 
@@ -75,7 +76,7 @@ class GitHubRelease:
     def __init__(self, repository, tag):
         c.require(repository in ("Younics/sunder-core", "Younics/sunder-agent-package"), "Unexpected release repository")
         stream = tag.split("/", 1)[0]
-        c.require(stream in ("app", "cli", "host", "sdk") or re.fullmatch(r"(?:nuget|npm)-[a-z0-9-]+", stream) if repository.endswith("sunder-core")
+        c.require(stream in ("app", "cli", "host", "sdk", *NATIVE_SDK_STREAMS) or re.fullmatch(r"(?:nuget|npm)-[a-z0-9-]+", stream) if repository.endswith("sunder-core")
                   else re.fullmatch(r"agent(?:-[a-z0-9]+)*", stream), "Unexpected release stream")
         c.tag(tag, stream)
         self.repository, self.tag = repository, tag
@@ -218,7 +219,8 @@ def verify_evidence(files, release_id, repository, tag, source, run_id=None):
     c.require(EVIDENCE <= files.keys(), "Incomplete release evidence")
     value = c.decode(c.read(files["release-provenance.json"]))
     invocation = value["invocation"]
-    package_release = repository == c.REPOSITORY and tag.startswith(("nuget-", "npm-"))
+    package_release = repository == c.REPOSITORY and (
+        tag.startswith(("nuget-", "npm-")) or tag.split("/", 1)[0] in NATIVE_SDK_STREAMS)
     main_workflow = repository == c.REPOSITORY and invocation["ref"] == "refs/heads/main"
     expected_ref = "refs/heads/main" if package_release or main_workflow else "refs/tags/" + tag
     c.require(value["schemaVersion"] == 1 and value["buildType"] == "https://sunderapp.io/provenance/github-actions/v1"
@@ -228,7 +230,6 @@ def verify_evidence(files, release_id, repository, tag, source, run_id=None):
               and (run_id is None or invocation["runId"] == run_id), "Provenance source/run/release mismatch")
     if repository == c.REPOSITORY:
         component = tag.split("/", 1)[0]
-        package_release = component.startswith(("nuget-", "npm-"))
         c.require(value["sources"] == [{"name": "sunder-core", "sha": source}]
                    and invocation["workflowRef"] == (f"{repository}/{c.SDK_WORKFLOW}@refs/heads/main" if package_release or main_workflow else
                       f"{repository}/.github/workflows/sunder-{component}-release.yml@refs/tags/{tag}"),

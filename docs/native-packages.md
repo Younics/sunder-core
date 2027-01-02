@@ -11,9 +11,25 @@ device never runs the native executable.
 
 ## Choose your tools
 
-Use the signed `sunder-native` distribution for the computer doing the build.
-Check the signature and checksum before running it. Run `sunder-native --version`
-to check the installed version.
+Choose the `tool-sunder-native/v…` release for your build machine from
+[Sunder Core releases](https://github.com/Younics/sunder-core/releases).
+For a C or C++ Worker, take the `cmake-sunder/v…` release matching the
+version in your generated `CMakeLists.txt`. Each ZIP has an OS and CPU suffix:
+`win`, `linux` or `osx`, followed by `x64` or `arm64`.
+
+Verify each ZIP before extracting it. Download `native-sdk.sigstore.json` from
+the **same release** as that ZIP. With the GitHub CLI, for example:
+
+```sh
+gh attestation verify sunder-native-1.0.0-linux-x64.zip --repo Younics/sunder-core \
+  --bundle native-sdk.sigstore.json --source-ref refs/heads/main \
+  --signer-workflow Younics/sunder-core/.github/workflows/sunder-sdk-release.yml \
+  --deny-self-hosted-runners
+```
+
+Replace the example filename with your download. Check the version and
+platform in the signed subjects and the digest in `SHA256SUMS`. Put the
+extracted tool directory on `PATH`, then run `sunder-native --version`.
 
 | What you write | Additional tools |
 | --- | --- |

@@ -17,6 +17,12 @@ SOURCE, BASE = "a" * 40, "b" * 40
 class ReleaseSelectionTests(unittest.TestCase):
     def setUp(self):
         self.rows = [dict(row, selected=False, latest=row["version"]) for row in selection.packages.packages()]
+        self.distributions = selection.packages.native_packages()
+        # Event fixtures use inert roots and unrelated baselines. Native version
+        # comparisons have their own fixtures; hold these projects unchanged here.
+        versions = patch.object(selection.packages, "native_packages", return_value=self.distributions)
+        versions.start()
+        self.addCleanup(versions.stop)
 
     def candidates(self, *names):
         return [dict(row, selected=row["name"] in names) for row in self.rows]
@@ -28,6 +34,8 @@ class ReleaseSelectionTests(unittest.TestCase):
         inputs = [selection.packages.INVENTORY, "languages/csharp/dotnet/host/BundledHostVersion.props",
                   *selection.native.PROJECTS.values()]
         inputs.extend(row["project"] + ("/package.json" if row["kind"] == "npm" else "") for row in self.rows)
+        inputs.extend(row["project"] for row in self.distributions)
+        inputs.append("languages/rust/ffi/Cargo.toml")
         for path in inputs:
             self.assertTrue(any(PurePosixPath(path).match(pattern) for pattern in patterns), path)
 
@@ -149,6 +157,44 @@ class ReleaseSelectionTests(unittest.TestCase):
         plan = selection.sdk.select(current, SOURCE, [], lambda _: None, eligible=eligible)
         self.assertEqual([current[0]["name"]], [row["name"] for row in selection.sdk.selected(plan)])
 
+    def test_native_authoring_bootstrap_is_isolated_and_assigns_signers_only_on_protected_release(self):
+        for mode in ("validate", "release"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                out = root / "artifacts"
+                out.mkdir()
+                event = root / "event.json"
+                event.write_text("{}")
+                env = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA=SOURCE, GITHUB_RUN_ID="123",
+                           GITHUB_EVENT_PATH=str(event))
+                with patch.dict(os.environ, env, clear=True), patch.object(selection, "ROOT", root), \
+                        patch.object(selection, "VALIDATION", out / "validation-selection.json"), \
+                        patch.object(selection.native, "SELECTION", out / "native-release-selection.json"), \
+                        patch.object(selection.packages, "packages", return_value=self.rows), \
+                        patch.object(selection.sdk, "source_guard") as guard, \
+                        patch.object(selection.sdk, "github_releases", return_value=[]) as releases, \
+                        patch.object(selection.authoring.crate_registry, "history", return_value={}) as registry, \
+                        patch.object(selection.native, "select", side_effect=AssertionError("Unrelated desktop release")), \
+                        patch.object(selection.sdk, "prepare", side_effect=AssertionError("Unrelated developer packages")), \
+                        patch.object(selection.metadata, "emit") as emit:
+                    selection.select(mode, "native-sdk")
+                outputs = emit.call_args.args[0]
+                self.assertEqual(0, outputs["selected_count"] + outputs["native_count"])
+                self.assertEqual(6, len(outputs["sdk_matrix"]["include"]))
+                self.assertTrue(outputs["work"] and outputs["native_sdk"] and not outputs["sdk_recover"])
+                for flag in ("sign_tool", "sdk_publication", "publish"):
+                    self.assertIs(outputs[flag], mode == "release")
+                for call in (guard, releases, registry):
+                    self.assertEqual(int(mode == "release"), call.call_count)
+                signers = {row["rid"]: row["os"] for row in outputs["signing_matrix"]["include"]}
+                plan = out / selection.authoring.PLAN
+                if mode == "release":
+                    self.assertEqual(set(selection.authoring.SIGNED), set(signers))
+                    self.assertEqual(signers["win-x64"], signers["win-arm64"])
+                    self.assertTrue(json.loads(plan.read_bytes())["bootstrap"])
+                else:
+                    self.assertFalse(signers or plan.exists())
+
     def test_pr_merge_queue_and_explicit_validation_use_read_only_event_selection(self):
         for event, mode, scope in (("pull_request", "validate", "all"), ("merge_group", "validate", "all"),
                                     ("workflow_dispatch", "validate", "all"), ("workflow_dispatch", "validate", "cli")):
@@ -187,8 +233,9 @@ class ReleaseSelectionTests(unittest.TestCase):
     def test_final_summary_rejects_skipped_or_missing_selected_publication(self):
         outputs = dict(work="true", selected_count="1", nuget_count="1", npm_count="0", native_count="1", native_sdk="true",
                        native_build_count="1", app_packages="true", binary_packages="false")
+        outputs.update(sdk_publication="true", sign_tool="true")
         required = ("preflight", "validation", "stage", "publish-nuget", "finalize", "prepare-native", "package-app", "publish-native",
-                    "sdk-inputs", "sdk-platform")
+                    "sdk-inputs", "sdk-build", "sign-sdk", "sdk-platform", "publish-sdk")
         jobs = {name: dict(result="success") for name in required}
         jobs.update(select=dict(result="success", outputs=outputs), **{"select-checks": dict(result="skipped"), "publish-npm": dict(result="skipped")})
         with patch.object(selection.report, "append"):
