@@ -1,12 +1,14 @@
 # Build a portable package
 
-`Sunder.Package.Build` 1.6.0 can generate [manifest V3](portable-package.md).
-The next project SDK defaults to V3 and lowercase `assets/`. It selects the
+`Sunder.Package.Build` 1.7.0 defaults to [manifest V3](portable-package.md)
+and lowercase `assets/`. It selects the
 Avalonia library when you declare a managed `SunderUiView` without a supplied
-bundle. The 1.6.0 examples below show the explicit settings for that release.
+bundle.
 Pin the build SDK in the project or `global.json`. For a working Avalonia
 example, use [the .NET starter](../../../languages/csharp/dotnet/packages/Sunder.Package.Templates/README.md).
-For TypeScript, JavaScript, Rust, C or C++, use [the Node starter](../../../languages/typescript/node/packages/create-sunder-package/README.md#start-a-portable-panel).
+For a TypeScript or JavaScript Worker, use [the Node starter](../../../languages/typescript/node/packages/create-sunder-package/README.md#start-a-portable-panel).
+For a Rust, C or C++ Worker, use [sunder-native](../../../docs/native-packages.md).
+Both tools support Rust, C and C++ WebAssembly views.
 Use a CLI and Host with V3 support for
 [local installation and development](portable-package.md#local-installation-and-development).
 For [Registry distribution](portable-package.md#registry-distribution),
@@ -19,11 +21,10 @@ and other resources under `bundle/`. Use a separate directory for package
 icons. Start with this project:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.6.0">
+<Project Sdk="Sunder.Package.Build/1.7.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Version>1.0.0</Version>
-    <SunderPackagePortable>true</SunderPackagePortable>
     <SunderPackageUiOnly>true</SunderPackageUiOnly>
     <SunderPackageId>example.notes</SunderPackageId>
     <SunderPackageName>Notes</SunderPackageName>
@@ -40,7 +41,7 @@ icons. Start with this project:
 The .NET SDK runs the build tasks. A UI-only restore needs no Worker
 package or native runtime identifiers. `SunderPackageSummary` and
 `SunderPackageIcon` are optional. The SDK includes only referenced icons
-from `Assets` (override with `SunderPackageAssetsDirectory`), using paths
+from `assets/` (override with `SunderPackageAssetsDirectory`), using paths
 such as `assets/notes.png` in the declarations.
 
 ```sh
@@ -66,7 +67,7 @@ exact names when looking up resources. The shell supplies the document.
 ## With a .NET Worker
 
 Use the [single-project Worker conventions](../../../docs/package-development/SINGLE-PROJECT-AUTHORING.md).
-Set `SunderPackagePortable` to `true`, keep the assembly package identity,
+Keep the assembly package identity,
 service declarations, reviewed locks and Worker source, and omit
 `SunderPackageUiOnly`. For a headless Worker, omit all UI inputs. For an
 existing bundle add the root, entry and view items above. For managed views
@@ -80,16 +81,13 @@ uses the declared selection. To compare the outputs, use the same
 
 ## Generate the UI from Avalonia views
 
-Use the Avalonia SDK reference and the usual C# view declarations and AXAML
+Use the usual C# view declarations and AXAML
 resources in the Worker project. Install the matching .NET `wasm-tools`
 workload. Omit `SunderUiRoot` and `SunderUiEntry`. Declare one `SunderUiView`
 for **every** C# view ID, including any hidden Settings view. An empty item
 grants no operations. For example:
 
 ```xml
-<PropertyGroup>
-  <SunderPackagePortable>true</SunderPackagePortable>
-</PropertyGroup>
 <ItemGroup>
   <SunderUiView Include="example.notes.help" />
   <SunderUiView Include="example.notes.list"

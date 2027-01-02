@@ -25,11 +25,14 @@ These compile the panel to WebAssembly and use a JavaScript Worker by default.
 Select the Worker language independently with `--service-language ts` or `js`.
 For example, `--preset ui-node --language js --service-language ts` pairs a
 JavaScript view with a TypeScript service.
+For a standalone Rust, C or C++ Worker, use
+[sunder-native](https://github.com/Younics/sunder-core/blob/main/docs/native-packages.md).
 
 ## Prerequisites
 
 - **Node 24.18.1 or newer within Node 24** and npm.
-- **Sunder and its CLI** to run, smoke-test, and install the package.
+- **Sunder Host and its CLI** to run, smoke-test, and install the package.
+  Portable views require manifest V3 support.
 - A Sunder-managed **Node 24 runtime**, selected before running the package.
 
 ## Start a portable panel

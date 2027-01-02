@@ -166,7 +166,7 @@ controls call lifetimes and should be disposed when its UI root is removed.
 
 ### Portable views
 
-Use SDK and package tool 1.5.0 or later and a Host with manifest V3 support.
+Use SDK and package tool 1.6.0 or later for this starter and a Host with manifest V3 support.
 Bundle an ES module that exports `mount`. Generate `Self` from your service
 source and resolve `#sunder/api` to the generated API module in your bundler.
 The [initializer](../create-sunder-package/README.md#start-a-portable-panel)

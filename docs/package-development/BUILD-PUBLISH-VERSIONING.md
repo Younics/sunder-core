@@ -1,6 +1,6 @@
 # Build, Validate, Publish, And Version
 
-> **Source channel:** Applies to `Sunder.Package.Build` 1.6.0, .NET 11, and Runtime protocol revision 1. Native packages use manifest V1. [Browser presentations](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental) use V2. [Portable packages](../../specs/ui/v1/authoring.md) use V3. Use the selected component's release tag for released build behavior.
+> **Source channel:** Applies to `Sunder.Package.Build` 1.7.0, .NET 11, and Runtime protocol revision 1. New projects use [manifest V3](../../specs/ui/v1/authoring.md) by default. Projects with a native App target use V1 or [V2 with a Browser presentation](SINGLE-PROJECT-AUTHORING.md#browser-presentations-experimental). Use the selected component's release tag for released build behavior.
 
 Use [single-project authoring](SINGLE-PROJECT-AUTHORING.md) and
 [implementation-first RPC](IMPLEMENTATION-FIRST-RPC.md). Manifest and archive
@@ -11,23 +11,21 @@ outputs are generated; service/view declarations are the authored inputs.
 ## Authored Project Baseline
 
 ```xml
-<Project Sdk="Sunder.Package.Build/1.6.0">
+<Project Sdk="Sunder.Package.Build/1.7.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
     <Version>1.2.3</Version>
   </PropertyGroup>
 </Project>
 ```
 
-Sunder builds internal Worker/App roles from the same project. Add `Sunder.Sdk.Avalonia`
-for UI source and `Sunder.Sdk.Stacks` when implementing that extension. No App project,
-explicit generated target, self-reference or aggregate wrapper is authored. A C# Worker
+Sunder builds the Worker and optional UI from one project. Declare a managed
+`SunderUiView` to select Avalonia. For Stack support set `<SunderStacks>true</SunderStacks>`
+and select the platform contract. The SDK supplies the role libraries. A C# Worker
 uses its official managed assembly name under `lib/`; runtime/apphost/tooling binaries
 are not package payload. `Sunder.Package.Build` remains private build tooling.
 
-Declare identity and display metadata once in `PackageMetadata.cs`:
+Declare identity and display metadata once in `src/PackageMetadata.cs`:
 
 ```csharp
 using Sunder.Sdk.Packaging;
@@ -53,7 +51,7 @@ dotnet restore .\MyPackage.csproj --locked-mode
 dotnet build .\MyPackage.csproj --no-restore
 ```
 
-After a successful build, tooling removes and recreates the direct output child:
+After a successful build, a portable package with a view has this layout:
 
 ```text
 bin/Debug/net11.0/sunder-dev/
@@ -62,19 +60,25 @@ bin/Debug/net11.0/sunder-dev/
     content-index.json
   payload/
     shared/
-    app/
-      shared/
-      <rid>/
     runtime/
       shared/
       <rid>/
+  ui/
+    objects.json
+    objects/
+      <sha256>
 ```
 
 Internal role leaves are under `bin/Debug/net11.0/sunder-roles/<role>/<rid>/sunder-dev`.
 The canonical project composes the current RID into the tree above. `Clean` removes
 only owned mutable role/composed output and preserves referenced immutable handoffs.
 
-It contains generated metadata, exact target requirements, the Worker's framework-dependent module and package-owned dependencies, App assemblies and eligible dependencies, package-local RPC descriptors, and files copied from source `Assets/**`. Language runtime, apphost, framework-pack, symbol, generated XML documentation, and toolchain files are excluded. Host-provided App SDK/framework boundary assemblies are excluded. Do not edit, commit, or use `sunder-dev` as the source of truth.
+The package contains generated metadata, exact target requirements, the Worker's
+framework-dependent module and package-owned dependencies, RPC descriptors and
+files from `assets/`. The `ui/` inventory and objects hold the complete portable
+view. A headless package omits `ui/`. The Worker payload excludes language runtimes,
+apphosts, framework packs, symbols, generated XML documentation and toolchain files.
+Keep `sunder-dev` out of source control.
 
 `SunderDevOutputPath` may override only the direct `TargetDir/sunder-dev` child. This restriction lets the build safely delete stale generated output without accepting an arbitrary directory.
 
@@ -110,7 +114,7 @@ bin/Release/net11.0/MyPackage.1.2.3.sunderpkg
 
 `PackSunderPackage` is the canonical explicit archive target. On the authored Library
 project it performs guarded generated-role builds for every declared RID, validates
-the isolated Worker/App leaves and composes one universal archive. `dotnet publish`
+the isolated Worker outputs and any shared view, and composes one universal archive. `dotnet publish`
 also creates an archive when a pipeline needs publish output:
 
 ```powershell

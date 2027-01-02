@@ -72,10 +72,6 @@ async function main(): Promise<void> {
     if (wasm) await copyTemplate(resolve(ui, "wasm"), output, replacements, options.language);
     const path = resolve(output, "package.json");
     const project = JSON.parse(await readFile(path, "utf8"));
-    // The creator, SDK and package tool are released independently. These
-    // minimums describe the first SDK and tool with portable UI support.
-    project.dependencies["@younics/sunder-sdk"] = "^1.5.0";
-    project.devDependencies["@younics/sunder-package-tool"] = "^1.5.0";
     project.devDependencies["@fontsource-variable/inter"] = "6.0.3";
     project.devDependencies.esbuild = "0.28.2";
     if (react) {

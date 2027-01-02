@@ -10,6 +10,8 @@ import { verifyNodePackageArtifacts } from "../../release/verify-node-package-ar
 
 const VERSION = "1.2.3";
 const RANGE = ">=1.2.0 <1.3.0";
+const STARTER = JSON.parse(await readFile(new URL(
+  "../../../languages/typescript/node/packages/create-sunder-package/template/package.json", import.meta.url), "utf8"));
 const VITE = "8.2.0";
 const NODE_ENGINE = ">=24.18.1 <25.0.0";
 const LICENSE = await readFile(new URL("../../../LICENSE", import.meta.url), "utf8");
@@ -66,8 +68,8 @@ async function createFixture() {
     if (item.name === "@younics/create-sunder-package") {
       await writeFile(join(staging, "template/package.json"), `${JSON.stringify({
         engines: { node: NODE_ENGINE },
-        dependencies: { "@younics/sunder-sdk": RANGE },
-        devDependencies: { "@younics/sunder-package-tool": RANGE },
+        dependencies: STARTER.dependencies,
+        devDependencies: STARTER.devDependencies,
       })}\n`);
     }
     const archive = join(artifacts, item.archive);
@@ -390,28 +392,31 @@ test("rejects a packed manifest with the wrong Node engine", async () => {
   }
 });
 
-test("rejects a packed template manifest with the wrong Node engine", async () => {
+test("rejects a packed template with a different Node engine or substituted starter dependency ranges", async () => {
   const fixture = await createFixture();
   try {
     const item = packageDefinitions[2];
     const staging = fixture.stagingByName.get(item.name);
     const manifestPath = join(staging, "template", "package.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    manifest.engines.node = ">=22";
-    await writeFile(manifestPath, `${JSON.stringify(manifest)}\n`);
-    writeArchive(join(fixture.artifacts, item.archive), staging, expectedEntries(item));
-
-    await assert.rejects(
-      verifyNodePackageArtifacts({
+    for (const [section, key, wrong, reason] of [
+      ["engines", "node", ">=22", /template must require Node/u],
+      ["dependencies", "@younics/sunder-sdk", RANGE, /template must depend on @younics\/sunder-sdk/u],
+      ["devDependencies", "@younics/sunder-package-tool", "*", /template must depend on @younics\/sunder-package-tool/u],
+    ]) {
+      const changed = structuredClone(manifest);
+      changed[section][key] = wrong;
+      await writeFile(manifestPath, `${JSON.stringify(changed)}\n`);
+      writeArchive(join(fixture.artifacts, item.archive), staging, expectedEntries(item));
+      await assert.rejects(verifyNodePackageArtifacts({
         version: VERSION,
         npmVersionRange: RANGE,
         viteVersion: VITE,
         artifactDirectory: fixture.artifacts,
         packReportPath: fixture.reportPath,
         packageInventoryPath: fixture.inventoryPath,
-      }),
-      /template must require Node/u,
-    );
+      }), reason);
+    }
   } finally {
     await rm(fixture.root, { recursive: true, force: true });
   }

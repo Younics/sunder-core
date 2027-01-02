@@ -27,15 +27,15 @@ Use its versioned MSBuild SDK entry point. It includes `Microsoft.NET.Sdk` and
 loads the package tooling on the first restore, before NuGet build imports exist:
 
 ```xml
-<Project Sdk="Sunder.Package.Build/X.Y.Z">
+<Project Sdk="Sunder.Package.Build/1.7.0">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
 </Project>
 ```
 
-Use the exact SDK version supplied by your template in place of `X.Y.Z`.
-The new project SDK selects manifest V3, `assets/`, nullable annotations and implicit
+Keep the exact SDK version supplied by your template.
+The project SDK selects manifest V3, `assets/`, nullable annotations and implicit
 usings. It restores the exact Worker dependency for all six supported platforms.
 Declaring a managed `SunderUiView` adds Avalonia. For Stack support set
 `<SunderStacks>true</SunderStacks>` and select the platform API separately.
@@ -163,7 +163,7 @@ version of this build-tool NuGet.
 | --- | --- |
 | `Version` | Your extension's version. |
 | `SunderPackageRuntimeIdentifiers` | Semicolon-separated target platforms. |
-| `SunderPackageAssetsDirectory` | Source asset directory; defaults to `Assets`. |
+| `SunderPackageAssetsDirectory` | Source asset directory; the project SDK defaults to `assets/`. |
 | `SunderPackageFileName` | Overrides the generated archive filename. |
 | `SunderPackageOutputPath` | Overrides the explicit Pack target's output path. |
 | `SunderRestoreContracts` | Defaults to `true`; `false` disables restore-time contract acquisition. |

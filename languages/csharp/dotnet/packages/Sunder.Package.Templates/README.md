@@ -16,7 +16,7 @@ interactive tools, or add Stack support to share portable package setup.
 
 - **.NET 11 SDK** to create and build the project. The generated `global.json`
   specifies the SDK version used by the template.
-- **Sunder and the `sunder` CLI** to run and install the result.
+- **Sunder Host and the `sunder` CLI with manifest V3 support** to run and install the result.
 - A Sunder-managed **.NET 11 runtime**, selected before running the package.
 
 ## Install
