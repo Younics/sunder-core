@@ -13,7 +13,7 @@
       "type": "parameter",
       "datatype": "text",
       "isRequired": true,
-      "description": "The lowercase dot-separated package id written into generated package metadata.",
+      "description": "A package ID of up to 109 characters. Use lowercase ASCII letters and digits in dot-separated segments. The starter adds .greetings.provider.",
       "replaces": "SUNDER_PACKAGE_ID_TEXT"
     },
     "packageName": {
@@ -89,14 +89,7 @@
       "type": "parameter",
       "datatype": "bool",
       "defaultValue": false,
-      "description": "Add Avalonia UI support and a default package view."
-    },
-    "portable": {
-      "type": "parameter",
-      "datatype": "bool",
-      "defaultValue": false,
-      "isEnabled": "withAvalonia == true && noDefaultView == false",
-      "description": "Build the default Avalonia view once for Desktop and Browser. Requires the wasm-tools workload."
+      "description": "Add an Avalonia view for Desktop and Browser. Requires the wasm-tools workload."
     },
     "withStacks": {
       "type": "parameter",
@@ -142,7 +135,7 @@
       "datatype": "bool",
       "defaultValue": false,
       "isEnabled": "withAvalonia == true",
-      "description": "With --withAvalonia, omit the default shell-visible view while retaining Avalonia SDK references."
+      "description": "Omit the example view. The SDK selects Avalonia as soon as you declare your own managed view."
     }
   },
   "forms": {
@@ -219,38 +212,38 @@
         {
           "condition": "(!withAvalonia)",
           "exclude": [
-            "Views/**/*"
+            "src/views/**/*"
+          ]
+        },
+        {
+          "condition": "(noDefaultView)",
+          "exclude": [
+            "src/views/**/*"
           ]
         },
         {
           "condition": "(!withStacks)",
           "exclude": [
-            "Stacks/**/*"
+            "src/services/StackSupport.cs"
           ]
         },
         {
           "condition": "(!withPackageDependency)",
           "exclude": [
-            "PackageMetadata.dependency.cs"
+            "src/PackageMetadata.dependency.cs"
           ],
           "rename": {
-            "PackageMetadata.standalone.cs": "PackageMetadata.cs"
+            "src/PackageMetadata.standalone.cs": "src/PackageMetadata.cs"
           }
         },
         {
           "condition": "(withPackageDependency)",
           "exclude": [
-            "PackageMetadata.standalone.cs"
+            "src/PackageMetadata.standalone.cs"
           ],
           "rename": {
-            "PackageMetadata.dependency.cs": "PackageMetadata.cs"
+            "src/PackageMetadata.dependency.cs": "src/PackageMetadata.cs"
           }
-        },
-        {
-          "condition": "(withAvalonia && noDefaultView)",
-          "exclude": [
-            "Views/DefaultPackageView*"
-          ]
         }
       ]
     }

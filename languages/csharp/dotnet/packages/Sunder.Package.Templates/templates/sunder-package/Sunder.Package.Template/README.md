@@ -1,14 +1,14 @@
 # SUNDER_PACKAGE_NAME_TEXT
 
-A Sunder extension built with C# services and optional Avalonia UI.
+A private C# greeting service, with an optional Avalonia view for Desktop and Browser.
 
 ## Prerequisites
 
 - The .NET 11 SDK selected by `global.json`.
-- Sunder and the `sunder` CLI on PATH.
+- A Sunder Host and `sunder` CLI with manifest V3 support.
 - A Sunder-managed .NET 11 runtime for running the package.
-- For a project with `SunderPackagePortable` enabled, run `dotnet workload
-  install wasm-tools` in this directory. Use a Host and CLI with manifest V3 support.
+- For a project with `src/views/`, run `dotnet workload install wasm-tools`
+  in this directory.
 
 ## Build and run
 
@@ -16,6 +16,7 @@ If you selected Stack support, complete [Stack setup](#stack-setup) before build
 
 ```sh
 dotnet build Sunder.Package.Template.csproj
+dotnet run --file tests/check.cs
 sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --project Sunder.Package.Template.csproj --no-build
 ```
@@ -28,8 +29,8 @@ locate missing source bytes. `--no-restore` uses existing verified evidence only
 
 With the Avalonia option, open the package's view in Sunder to see the Worker
 greet “Sunder App”. Type your name and press Enter or choose **Say hello**.
-The view calls `Services/SampleService.cs` through its generated
-`ISampleService` API. The default headless preset runs the service without adding
+The view calls `src/services/GreetingsService.cs` through its generated
+`IGreetingsService` API. The default headless preset runs the service without adding
 a workspace view.
 
 For a portable view, the project declares the exact method it may call in
@@ -39,14 +40,19 @@ to open the same Avalonia view in a paired Browser.
 
 ## Make it your own
 
-1. Change the returned greeting in `Services/SampleService.cs`.
-2. With Avalonia enabled, edit the heading and controls in `Views/DefaultPackageView.axaml`.
-3. Set your display name, summary, and icon in `PackageMetadata.cs` and `Assets/`.
+1. Change the returned greeting in `src/services/GreetingsService.cs`.
+2. With Avalonia enabled, edit the heading and controls in `src/views/MainView.axaml`.
+3. Set your display name, summary, and icon in `src/PackageMetadata.cs` and `assets/`.
 4. Rebuild and run to see the result.
 
 Add ordinary async methods to the partial `[SunderService]` class to grow your API.
 Use business records for structured values. Sunder generates typed clients,
-registration, dependency injection, and the Worker/App connection.
+registration, dependency injection, and the connection between the view and Worker.
+
+`tests/check.cs` verifies the generated service contract and any starter view
+grant. To check the view, enter `  Ada  ` and press Enter. The greeting should
+end in `: Ada`. Send a blank name to return to `Sunder App`. A name longer than
+256 Unicode characters should stay editable and show a validation error.
 
 ## Develop with reload
 
@@ -85,7 +91,7 @@ Sunder's shared execution runtime.
 
 ## Stack setup
 
-If `Stacks/` exists, select the platform contract before the first build. Supply
+If `src/services/StackSupport.cs` exists, select the platform contract before the first build. Supply
 the matching Core catalog for your Sunder environment:
 
 ```sh
@@ -95,11 +101,12 @@ dotnet msbuild Sunder.Package.Template.csproj -t:ImplementSunderPlatformApi -p:S
 
 Alternatively, use `SunderRegistryOrigin` for your Registry's published catalog.
 The generated contributor is an empty starting point; implement discovery,
-export, preview, and import in `Stacks/StackSupport.cs`.
+export, preview, and import in `src/services/StackSupport.cs`.
 
 ## Source control and APIs
 
-Commit your project, source, assets, and `sunder-contracts.lock.json`. Keep generated
+Commit your project, source, assets, `packages.lock.json`, and `sunder-contracts.lock.json`.
+Run `dotnet restore --locked-mode` to verify the NuGet selection. Keep generated
 outputs under `bin/` and `obj/` out of source control. The starter service is
 private to this package and builds directly. Public APIs use an explicit
 contract-versioning workflow, and imported APIs are selected through the build

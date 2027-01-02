@@ -76,7 +76,23 @@ public sealed class GeneratedTemplateRuntimeHostSmokeTests(
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var context = new SunderRpcInvocationContext(provider.PackageId, provider.PackageVersion,
                 provider, DateTimeOffset.UtcNow.AddSeconds(30), 1, deadline.Token);
-            if (runtime == "dotnet-template")
+            if (runtime == "dotnet-template" && Environment.GetEnvironmentVariable("SUNDER_DOTNET_TEMPLATE_CONTRACT") != "sample")
+            {
+                Assert.DoesNotContain(Directory.EnumerateFiles(packagePath, "*.dll", SearchOption.AllDirectories),
+                    path => Path.GetFileName(path).Contains(".Protocol", StringComparison.Ordinal));
+                Assert.Equal(package.Source.PackageId + ".greetings", provider.ContractId);
+                Assert.Equal(package.Source.Manifest!.Version, provider.ContractVersion);
+                foreach (var name in new[] { "Ada", "Český  日本語", "a\0b", string.Concat(Enumerable.Repeat("🌻", 256)) })
+                {
+                    var response = await registration.Handler.InvokeUnaryAsync(context, "greetings", "greet",
+                        JsonSerializer.SerializeToElement(new { name }), deadline.Token);
+                    Assert.Equal($"Hello from {package.Source.Manifest.Name}: {name}", response.GetString());
+                }
+                foreach (var request in new object[] { 42, new { name = "" }, new { name = new string('a', 257) }, new { name = "Ada", extra = true } })
+                    await Assert.ThrowsAsync<ProcessRpcProviderFaultException>(async () => await registration.Handler.InvokeUnaryAsync(
+                        context, "greetings", "greet", JsonSerializer.SerializeToElement(request), deadline.Token));
+            }
+            else if (runtime == "dotnet-template")
             {
                 Assert.DoesNotContain(Directory.EnumerateFiles(packagePath, "*.dll", SearchOption.AllDirectories),
                     path => Path.GetFileName(path).Contains(".Protocol", StringComparison.Ordinal));

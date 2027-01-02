@@ -33,7 +33,7 @@ application. Use `dotnet new sunder-package --help` to inspect its options.
 ### 1. Create a project for Desktop and Browser
 
 ```sh
-dotnet new sunder-package --name HelloSunder --packageId example.hello --packageName "Hello Sunder" --withAvalonia --portable --output HelloSunder
+dotnet new sunder-package --name HelloSunder --packageId example.hello --packageName "Hello Sunder" --withAvalonia --output HelloSunder
 cd HelloSunder
 dotnet workload install wasm-tools
 ```
@@ -42,45 +42,58 @@ The generated project looks like this:
 
 ```text
 HelloSunder/
+  .gitignore
   HelloSunder.csproj
   global.json
-  PackageMetadata.cs
   sunder-contracts.lock.json
-  Services/SampleService.cs
-  Assets/icon.png
-  Views/DefaultPackageView.axaml
-  Views/DefaultPackageView.axaml.cs
-  Views/DefaultPackageViewModel.cs
+  src/PackageMetadata.cs
+  src/services/GreetingsService.cs
+  src/views/MainView.axaml
+  src/views/MainView.axaml.cs
+  src/views/MainViewModel.cs
+  assets/icon.png
+  tests/check.cs
+  README.md
 ```
 
 ### 2. Explore the service
 
-`Services/SampleService.cs` contains a `[SunderService]` class with `GreetAsync`
-and a streaming `GreetManyAsync` method. The greeting implementation is ordinary C#:
+`src/services/GreetingsService.cs` defines a named request and an idempotent
+`GreetAsync` method. The generated service accepts `{"name":"Ada"}` and returns
+`Hello from Hello Sunder: Ada`.
 
 ```csharp
-public Task<string> GreetAsync(string name, CancellationToken cancellationToken = default)
+public sealed record GreetRequest(
+    [property: SunderValueConstraints(MinLength = 1, MaxLength = 256)] string Name);
+
+[SunderService]
+public sealed partial class GreetingsService
 {
-    cancellationToken.ThrowIfCancellationRequested();
-    const string packageName = "Hello Sunder";
-    return Task.FromResult($"Hello from {packageName}: {name}");
+    [SunderMethod(Idempotency = SunderServiceIdempotency.Idempotent)]
+    [return: SunderValueConstraints(MinLength = 1, MaxLength = 1024)]
+    public Task<string> GreetAsync(GreetRequest request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult($"Hello from Hello Sunder: {request.Name}");
+    }
 }
 ```
 
-The build generates `ISampleService`. The view model receives it through its
+The build generates `IGreetingsService`. The view model receives it through its
 constructor. Open the view to see a live greeting from the Worker. Type your
 name and press Enter or choose **Say hello** to call it again. Change the returned
 text to personalize the extension.
 
-The Worker runs on the Host. `SunderPackagePortable` builds one Avalonia
-WebAssembly view for both clients. Its `SunderUiView` declaration grants
-`example.hello.sample:sample:greet`. The streaming example is available in
-the service, but the view needs a separate grant to call it.
+The Worker runs on the Host. The project SDK builds one Avalonia WebAssembly
+view for both clients. Its `SunderUiView` declaration grants only
+`example.hello.greetings:greetings:greet`. The SDK selects the compatible
+Worker and Avalonia libraries on first restore.
 
 ### 3. Build and run
 
 ```sh
 dotnet build
+dotnet run --file tests/check.cs
 sunder runtime ensure sunder.runtime.dotnet ">=11.0.0 <12.0.0" sunder.dotnet-worker-module.v1
 dotnet run --no-build
 ```
@@ -128,15 +141,15 @@ template and SDK package versions.
 | Option | What you get |
 | --- | --- |
 | Default | A headless C# worker with a sample service. |
-| `--withAvalonia --portable` | One Avalonia view for Desktop and Browser, with a Host service. Requires `wasm-tools` and a Host and CLI with manifest V3 support. |
-| `--withAvalonia` | A native Desktop view, view model, and App SDK reference. |
-| `--withAvalonia --noDefaultView` | Avalonia references so you can author your own first view. |
+| `--withAvalonia` | One Avalonia view for Desktop and Browser, with a Host service. Requires `wasm-tools` and a Host and CLI with manifest V3 support. |
+| `--withAvalonia --noDefaultView` | Omit the sample view. Add `SunderUiView` when ready to compile a managed view. |
 | `--withStacks` | A Stack contributor stub for portable export/import. |
 | `--withPackageDependency` | An explicit installed-package dependency. |
 
-Always supply `--packageId` (a stable lowercase dotted ID) and `--packageName`
-(a user-facing name). `--name` selects the C# project name, and `--output` selects
-an empty destination directory.
+Supply `--packageId` and a user-facing `--packageName`. Use lowercase ASCII
+letters and digits in dot-separated ID segments. Keep the starter ID within
+109 characters so `<id>.greetings.provider` fits the 128-character limit.
+`--name` selects the C# project name, and `--output` selects an empty directory.
 
 Stack contributors need a selected `sunder.stack.contributor` platform contract
 before their first build. Follow the [Stack tutorial](../Sunder.Sdk.Stacks/README.md)
@@ -149,13 +162,31 @@ dependency automatically.
 
 ## What should I edit or commit?
 
-Edit services, models, views, assets, and `PackageMetadata.cs`. Commit the project,
-source, and `sunder-contracts.lock.json`. Sunder generates Worker bootstrap, typed
+Edit services, models, views, assets, and `src/PackageMetadata.cs`. Commit the project,
+source, `packages.lock.json` and `sunder-contracts.lock.json`. Sunder generates Worker bootstrap, typed
 clients, registration, manifests, and `sunder-dev` output.
 
 The sample service is private to your package and builds directly. Public APIs
 have an explicit contract-evolution workflow; see the
 [service guide](../../../../../docs/package-development/ORDINARY-SERVICES.md).
+
+## Second example: stream greetings
+
+For a sequence of results, add this method to `GreetingsService` and import
+`System.Runtime.CompilerServices`:
+
+```csharp
+public async IAsyncEnumerable<string> GreetManyAsync(
+    IReadOnlyList<string> names,
+    [EnumeratorCancellation] CancellationToken cancellationToken = default)
+{
+    foreach (var name in names)
+        yield return await GreetAsync(new(name), cancellationToken);
+}
+```
+
+Rebuild to generate the streaming API. To call it from the view, explicitly
+add `example.hello.greetings:greetings:greet-many` to its `RpcMethods`.
 
 ## Troubleshooting and next steps
 

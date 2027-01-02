@@ -1,5 +1,0 @@
-<Project>
-  <ItemGroup>
-    <PackageReference Include="Sunder.Sdk.Avalonia" Version="[1.5.0]" SunderPackageAssetRole="app" />
-  </ItemGroup>
-</Project>

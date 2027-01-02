@@ -1,0 +1,19 @@
+using Sunder.Sdk.Services;
+
+namespace Sunder.Package.Template;
+
+public sealed record GreetRequest(
+    [property: SunderValueConstraints(MinLength = 1, MaxLength = 256)] string Name);
+
+[SunderService]
+public sealed partial class GreetingsService
+{
+    [SunderMethod(Idempotency = SunderServiceIdempotency.Idempotent)]
+    [return: SunderValueConstraints(MinLength = 1, MaxLength = 1024)]
+    public Task<string> GreetAsync(GreetRequest request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        const string packageName = "SUNDER_PACKAGE_NAME_CSHARP";
+        return Task.FromResult($"Hello from {packageName}: {request.Name}");
+    }
+}

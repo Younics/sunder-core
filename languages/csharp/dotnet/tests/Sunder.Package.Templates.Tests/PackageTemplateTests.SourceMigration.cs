@@ -34,7 +34,7 @@ public sealed partial class PackageTemplateTests
         foreach (var (path, prior) in snapshot)
         {
             Assert.Equal(prior.Bytes, await File.ReadAllBytesAsync(path));
-            Assert.Equal(prior.Modified, File.GetLastWriteTimeUtc(path));
+            Assert.True(prior.Modified == File.GetLastWriteTimeUtc(path), $"Unchanged generated file was rewritten: {path}");
         }
         AssertSuccess(await RunDotnetAsync(root, "build", project, "--no-restore", "-t:Rebuild", "--disable-build-servers"));
         Assert.True(File.Exists(binding));

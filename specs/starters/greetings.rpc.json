@@ -1,0 +1,29 @@
+{
+  "$defs": {
+    "GreetRequest": {
+      "additionalProperties": false,
+      "properties": { "name": { "maxLength": 256, "minLength": 1, "type": "string" } },
+      "required": ["name"],
+      "type": "object"
+    },
+    "GreetingsGreetResult": { "maxLength": 1024, "minLength": 1, "type": "string" }
+  },
+  "contractId": "example.copper.greetings",
+  "descriptorVersion": 1,
+  "errors": {},
+  "schemaProfile": "sunder.rpc.values.v1",
+  "services": {
+    "greetings": {
+      "methods": {
+        "greet": {
+          "errors": [],
+          "idempotency": "idempotent",
+          "kind": "unary",
+          "requestSchema": { "$ref": "#/$defs/GreetRequest" },
+          "responseSchema": { "$ref": "#/$defs/GreetingsGreetResult" }
+        }
+      }
+    }
+  },
+  "version": "1.0.0"
+}

@@ -29,8 +29,8 @@ dotnet new install Sunder.Package.Templates
 dotnet new sunder-package --name MyPackage --packageId my.company.package --packageName "My Package" --output MyPackage
 ```
 
-The template sets `SunderPackageProject=true` on a Library project, references
-`Sunder.Sdk.Worker` and `Sunder.Package.Build`, and creates metadata, a private service
+The template pins `Sunder.Package.Build` on one library project. The SDK
+selects `Sunder.Sdk.Worker`. The template creates metadata, a private service
 and an empty contract lock. `Sunder.Sdk.Worker` includes a compatible `Sunder.Sdk` dependency.
 Add `--withAvalonia` for a starter view/view model or `--withStacks` for Stack support.
 Ordinary installed-package dependencies use `--withPackageDependency` together with
@@ -49,19 +49,23 @@ using Sunder.Sdk.Services;
 
 namespace MyPackage;
 
+public sealed record GreetRequest(
+    [property: SunderValueConstraints(MinLength = 1, MaxLength = 256)] string Name);
+
 [SunderService]
-public sealed partial class SampleService
+public sealed partial class GreetingsService
 {
-    public Task<string> GreetAsync(string name, CancellationToken cancellationToken = default)
+    [SunderMethod(Idempotency = SunderServiceIdempotency.Idempotent)]
+    [return: SunderValueConstraints(MinLength = 1, MaxLength = 1024)]
+    public Task<string> GreetAsync(GreetRequest request, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult($"Hello, {name}!");
+        return Task.FromResult($"Hello from My Package: {request.Name}");
     }
 }
 ```
 
-For package ID `my.company.package`, an App view model injects the generated interface,
-not `SampleService`:
+For package ID `my.company.package`, the view model injects the generated interface:
 
 ```csharp
 using Sunder.Generated.Packages.My_Company_Package_Services;
@@ -69,12 +73,12 @@ using Sunder.Sdk.Abstractions;
 
 namespace MyPackage.Views;
 
-public sealed class DefaultPackageViewModel(IPackageContext packageContext, ISampleService sample)
+public sealed class MainViewModel(IPackageContext packageContext, IGreetingsService greetings)
 {
     public string PackageId { get; } = packageContext.PackageId;
 
     public Task<string> GreetAsync(string name, CancellationToken cancellationToken)
-        => sample.GreetAsync(name, cancellationToken);
+        => greetings.GreetAsync(new(name), cancellationToken);
 }
 ```
 
@@ -90,9 +94,9 @@ APIs require explicit review. See [single-project authoring](SINGLE-PROJECT-AUTH
 | --- | --- |
 | Ordinary service and App capability contracts | `Sunder.Sdk` |
 | Worker contracts and generated Worker composition | `Sunder.Sdk.Worker` |
-| Avalonia views/settings | Add `Sunder.Sdk.Avalonia` to the authored project |
-| Stack contributor | Add `Sunder.Sdk.Stacks` to the authored project |
-| Canonical C# build/archive | `Sunder.Package.Build` with `PrivateAssets="all"` |
+| Avalonia views/settings | A managed `SunderUiView` selects `Sunder.Sdk.Avalonia` |
+| Stack contributor | `SunderStacks=true` selects `Sunder.Sdk.Stacks`; review the platform import |
+| Canonical C# build/archive | `Sunder.Package.Build` project SDK |
 | New canonical .NET package | Install `Sunder.Package.Templates` as a scaffold tool |
 
 These remain the six public developer NuGets. The four `Sunder.Sdk*` packages include

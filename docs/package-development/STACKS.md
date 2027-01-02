@@ -75,7 +75,7 @@ providers.Add(contributor.CreateSunderRpcProviderRegistration());
 
 A single class may implement multiple local contracts, which all derive from `IPackageStackContributor`. Its marker selects the local semantic adapter, not platform authority. Generation uses the authenticated platform lock to produce private wire types, dispatch and registration for `sunder.stack.contributor` `2.0.0`; authors do not copy descriptor versions or hashes. Runtime discovers only exact descriptor-compatible endpoints. Contributor ids are stable and unique only within the owner package. Duplicate exporter/importer ids for one package are rejected case-insensitively.
 
-The generated template's [Stack stub](../../languages/csharp/dotnet/packages/Sunder.Package.Templates/templates/sunder-package/Sunder.Package.Template/Stacks/StackSupport.cs.in) has packed-template bootstrap checks and Registry-catalog generation/behavior coverage. Production Registry publication/bootstrap and Runtime acceptance remain separate gates; catalog signing setup is not required.
+The generated template's [Stack stub](../../languages/csharp/dotnet/packages/Sunder.Package.Templates/templates/sunder-package/Sunder.Package.Template/src/services/StackSupport.cs.in) has packed-template bootstrap checks and Registry-catalog generation/behavior coverage. Production Registry publication/bootstrap and Runtime acceptance remain separate gates; catalog signing setup is not required.
 
 ## Export Lifecycle
 

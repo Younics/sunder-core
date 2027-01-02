@@ -145,12 +145,29 @@ def check_starter_styles(package, path):
         raise ValueError("Missing the bundled Inter font's copyright or license")
 
 
-def check_portable_starter(archive, language):
+def check_greeting_starter(package, manifest):
+    expected = json.loads((ROOT / "specs/starters/greetings.rpc.json").read_bytes())
+    contract = manifest["id"] + ".greetings"
+    expected["contractId"] = contract
+    descriptor = json.dumps(expected, separators=(",", ":"), sort_keys=True).encode()
+    if package.read("payload/shared/contracts/greetings.rpc.json") != descriptor:
+        raise ValueError("Unexpected greeting descriptor")
+    provider, = [p for p in manifest["provides"] if p["contractId"] == contract]
+    use, = manifest["usesContracts"]
+    if (provider["providerId"] != contract + ".provider" or provider["audience"] != "owner"
+            or use["contractId"] != contract or use["role"] != "ui" or use["actions"] != ["discover", "invoke"]
+            or not use["required"] or use["abiSha256"] != provider["abiSha256"]):
+        raise ValueError("Unexpected starter provider or permissions")
+
+
+def check_portable_starter(archive, language, *, retained_sample=False):
     # CLI validation checks integrity. A valid headless or overprivileged
     # package would still be the wrong result for these template options.
     with ZipFile(archive) as package:
         manifest = json.loads(package.read("manifest/sunder-package.json"))
         inventory = json.loads(package.read("ui/objects.json"))
+        if language == "avalonia" and not retained_sample:
+            check_greeting_starter(package, manifest)
         if language != "avalonia":
             css, = [f for f in inventory["files"] if f["path"] == "view.css"]
             check_starter_styles(package, "ui/objects/" + css["sha256"])
@@ -160,8 +177,9 @@ def check_portable_starter(archive, language):
         raise ValueError("Expected one portable UI and six Worker targets")
     view, = manifest["ui"]["views"]
     avalonia = language == "avalonia"
-    method = ".sample:sample:greet" if avalonia else ".messages:messages:send"
-    if (view["viewId"] != manifest["id"] + (".default" if avalonia else ".main") or view.get("icon") != "assets/icon.png"
+    method = (".sample:sample:greet" if retained_sample else ".greetings:greetings:greet") if avalonia else ".messages:messages:send"
+    if (view["viewId"] != manifest["id"] + (".default" if retained_sample else ".main") or view.get("icon") != "assets/icon.png"
+            or (avalonia and view["route"] != "/" + view["viewId"])
             or manifest["ui"]["links"]
             or view["access"] != dict(rpcMethods=[manifest["id"] + method], settings=[], resources=[], stackProviders=[])):
         raise ValueError("Unexpected portable starter access")
@@ -184,8 +202,11 @@ def templates(work, feed=None, package_output=None):
         if not path.is_file(): raise ValueError("Missing test-feed archive: " + filename)
         return path
     variants = json.loads((ROOT / "eng/test-oracles/template-smoke.json").read_text())
-    if one_record(records, "Sunder.Package.Templates").get("retainedLegacyStarter"):
-        variants["dotnet"] = [v for v in variants["dotnet"] if "--portable" not in v["options"]]
+    dotnet = one_record(records, "Sunder.Package.Templates")
+    retained_sample = dotnet.get("retainedSampleStarter", False)
+    if retained_sample and not dotnet.get("retainedLegacyStarter"):
+        # 1.6.0 still generates a native App unless --portable is explicit.
+        variants["dotnet"].append({"name": "portable", "options": ["--withAvalonia", "--portable"]})
     legacy_node = one_record(records, "@younics/create-sunder-package").get("retainedLegacyStarter")
     if legacy_node:
         variants["node"] = [v for v in variants["node"] if v["preset"] != "ui-node"]
@@ -227,8 +248,10 @@ def templates(work, feed=None, package_output=None):
         output = Path(property_value(path, "TargetDir", env=env, cwd=sample))
         package = one(output.glob("*.sunderpkg"))
         run("dotnet", cli, "dev", "package", "validate", package)
-        if "--portable" in variant["options"]: check_portable_starter(package, "avalonia")
+        if "--portable" in variant["options"] or (not retained_sample and "--withAvalonia" in variant["options"] and "--noDefaultView" not in variant["options"]):
+            check_portable_starter(package, "avalonia", retained_sample=retained_sample)
         if name == "headless": host_inputs["SUNDER_DOTNET_TEMPLATE_DEV_PATH"] = str(output / "sunder-dev")
+    host_inputs["SUNDER_DOTNET_TEMPLATE_CONTRACT"] = "sample" if retained_sample else "greetings"
     bootstrap = work / "node-template-bootstrap"
     run("npm", "install", "--prefix", bootstrap, "--no-audit", "--no-fund", archive("@younics/sunder-sdk"), archive("@younics/create-sunder-package"))
     creator = bootstrap / "node_modules/@younics/create-sunder-package/dist/cli.js"

@@ -23,7 +23,6 @@ public sealed partial class ImplementationFirstRpcBuildTests
         var project = Path.Combine(root, "SingleProject.csproj");
         var settings = """
             <PropertyGroup>
-              <SunderPackagePortable>true</SunderPackagePortable>
               <SunderPackageId>example.generated</SunderPackageId>
               <SunderPackageName>Single Project</SunderPackageName>
               <SunderUiRoot>ui</SunderUiRoot><SunderUiEntry>entry.mjs</SunderUiEntry>
@@ -75,12 +74,15 @@ public sealed partial class ImplementationFirstRpcBuildTests
         Assert.Empty(standalone.WorkerRids);
         using (var stream = File.OpenRead(archive))
             Assert.Equal(standalone.ContentIdentity, (await SunderPortableArchive.InspectAsync(stream)).ContentIdentity);
+        var prior = await File.ReadAllBytesAsync(archive);
+        await Reject([.. build, "-p:SunderStacks=true"], "package-authoring.stacks-invalid");
         AssertSuccess(await RunDotnetAsync(root, ["clean", project, "--disable-build-servers", "--nologo", "-v:quiet"]));
         Assert.False(Directory.Exists(dev));
 
         Assert.Equal(project, await CreateSingleProjectFixtureAsync(root, immutableTasks: true));
         var text = await File.ReadAllTextAsync(project);
-        await File.WriteAllTextAsync(project, text.Replace("<Import Project=", settings + "<Import Project=", StringComparison.Ordinal));
+        const string portable = "<PropertyGroup><SunderPackagePortable>true</SunderPackagePortable></PropertyGroup>";
+        await File.WriteAllTextAsync(project, text.Replace("<Import Project=", portable + settings + "<Import Project=", StringComparison.Ordinal));
         await File.WriteAllTextAsync(Path.Combine(root, "Mixed.cs"),
             SingleProjectSource[..SingleProjectSource.IndexOf("[SunderPackageView", StringComparison.Ordinal)]);
         AssertSuccess(await RunDotnetAsync(root, build));
@@ -102,13 +104,14 @@ public sealed partial class ImplementationFirstRpcBuildTests
             inputs = new[] { new { runtimeIdentifier = rid, path = "role-inputs.v1.json", sha256 = Convert.ToHexStringLower(SHA256.HashData(evidence)) } } }));
         string[] prebuilt = [.. pack, "-p:SunderPackageUsePrebuiltLeaves=true", "-p:BuildProjectReferences=false",
             "-p:SunderPackagePrebuiltRoleInputsFile=" + selection];
-        var prior = await File.ReadAllBytesAsync(archive);
+        prior = await File.ReadAllBytesAsync(archive);
         var inputs = HashTree(handoff);
         File.Delete(archive);
         AssertSuccess(await RunDotnetAsync(root, prebuilt));
         Assert.Equal(prior, await File.ReadAllBytesAsync(archive));
         await Reject([.. prebuilt, "-p:SunderPackageUiOnly=true"], "package-authoring.portable-invalid");
         await Reject([.. build, "-p:SunderPackageBrowser=true"], "package-authoring.portable-invalid");
+        await Reject([.. build, "-p:SunderStacks=enabled"], "package-authoring.stacks-invalid");
         await Reject([.. build, "-p:OutputType=Exe"], "package-authoring.portable-invalid");
         await Reject([.. prebuilt, "-p:PanelSettings=theme"], "PortableBinding");
         var entry = Path.Combine(root, "ui", "entry.mjs");

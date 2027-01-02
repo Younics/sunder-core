@@ -1,6 +1,6 @@
 # Getting Started
 
-Create a Sunder extension with a C# service and an optional desktop view, run it
+Create a Sunder extension with a C# service and an optional Desktop and Browser view, run it
 locally, and package it for installation. For TypeScript or JavaScript, start with
 the [Node/React initializer](../../languages/typescript/node/packages/create-sunder-package/README.md).
 
@@ -10,7 +10,7 @@ the [Node/React initializer](../../languages/typescript/node/packages/create-sun
 - Sunder App and the `sunder` CLI for package development and installation.
 - Access to NuGet.org to install the templates and SDK packages.
 
-Use the 1.4 release of the CLI and App/Host with scoped API selections. The
+Use a CLI and Host that support manifest V3 and scoped API selections. The
 CLI checks the archive locally, and the Host checks each role at installation.
 
 Sunder-managed execution runtimes are separate from your development SDK. Install
@@ -23,21 +23,25 @@ Install the template, then create a project with a starter Avalonia view:
 ```sh
 dotnet new install Sunder.Package.Templates
 dotnet new sunder-package --name MyPackage --packageId my.company.package --packageName "My Package" --withAvalonia --output MyPackage
-dotnet build MyPackage/MyPackage.csproj
+cd MyPackage
+dotnet workload install wasm-tools
+dotnet build
+dotnet run --file tests/check.cs
+cd ..
 ```
 
-Omit `--withAvalonia` for a headless service package. The template creates **one library project** with
+Omit `--withAvalonia` and the workload installation for a headless service package. The template creates **one library project** with
 package metadata, an ordinary private service and a contract lock. Sunder generates
-interfaces, clients, DI, Worker entry points and optional App composition.
+interfaces, clients, DI, Worker entry points and an optional portable view.
 Its versioned Build SDK restores declared exact contract inputs during ordinary
-restore. It selects the Worker and target platforms. Keep the NuGet and contract
+restore. It selects the Worker, optional UI and Stack dependencies and target platforms. Keep the NuGet and contract
 locks in source control. [Preview an API selection](IMPLEMENTATION-FIRST-RPC.md#select-only-the-contracts-a-role-uses)
 to inspect the grants and copy the generated service aliases.
 
 | Option | Result |
 | --- | --- |
 | `--withAvalonia` | Adds Avalonia support and a starter view/view model |
-| `--noDefaultView` | Keeps Avalonia support without the starter shell view |
+| `--noDefaultView` | Omits the sample view. Adding a managed `SunderUiView` selects Avalonia. |
 | `--withStacks` | Adds Stack contributor source; select its platform API before Build |
 | `--withPackageDependency` | Adds an ordinary installed-package dependency |
 | `--dependencyPackageId <id>` | Required dependency identity with `--withPackageDependency` |
@@ -58,9 +62,10 @@ for all options and the Stack selection command.
 
 ## Add Services And UI
 
-Edit `SampleService` in the new project. Implement ordinary public async
+Edit `src/services/GreetingsService.cs` in the new project. Implement ordinary public async
 methods on the partial `[SunderService]` class. The starter view model shows
-how to inject the generated `ISampleService` and call it from the App.
+how to inject the generated `IGreetingsService` and send a `GreetRequest`.
+The `SunderUiView` entry in the project grants only the greeting method.
 Optional views use `[SunderPackageView]`. Author business values once; Sunder
 handles their wire projection.
 

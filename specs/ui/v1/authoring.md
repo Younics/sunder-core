@@ -1,6 +1,9 @@
 # Build a portable package
 
 `Sunder.Package.Build` 1.6.0 can generate [manifest V3](portable-package.md).
+The next project SDK defaults to V3 and lowercase `assets/`. It selects the
+Avalonia library when you declare a managed `SunderUiView` without a supplied
+bundle. The 1.6.0 examples below show the explicit settings for that release.
 Pin the build SDK in the project or `global.json`. For a working Avalonia
 example, use [the .NET starter](../../../languages/csharp/dotnet/packages/Sunder.Package.Templates/README.md).
 For TypeScript, JavaScript, Rust, C or C++, use [the Node starter](../../../languages/typescript/node/packages/create-sunder-package/README.md#start-a-portable-panel).
