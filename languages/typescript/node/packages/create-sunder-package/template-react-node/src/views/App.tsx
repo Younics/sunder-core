@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useApi } from "@younics/sunder-sdk/react";
 import { Self } from "#sunder/api";
+import { id as packageId, name as packageName } from "../../sunder.package.json";
+import { greetingName } from "./name.mjs";
 
-const packageId = "__SUNDER_PACKAGE_ID_JSON__";
-const packageName = "__SUNDER_PACKAGE_NAME_JSON__";
 const defaultName = "Sunder App";
 const pending = { kind: "loading", message: "Waiting for the Worker…" };
 
@@ -17,7 +17,7 @@ export function App() {
   useEffect(() => {
     const cancellation = new AbortController();
     const signal = cancellation.signal;
-    void api.messages.send(request.name, { signal }).then(
+    void api.greetings.greet(request, { signal }).then(
       message => { if (!signal.aborted) setStatus({ kind: "ready", message }); },
       () => {
         if (!signal.aborted) setStatus({
@@ -30,8 +30,13 @@ export function App() {
 
   function send() {
     if (busy) return;
+    const recipient = greetingName(name);
+    if (recipient === null) {
+      setStatus({ kind: "error", message: "Enter a name of up to 256 characters." });
+      return;
+    }
     setStatus(pending);
-    setRequest({ name: name.trim() || defaultName });
+    setRequest({ name: recipient });
   }
 
   return (
@@ -53,7 +58,7 @@ export function App() {
           <div className="editor">
             <label htmlFor="name">Your name</label>
             <div className="controls">
-              <input id="name" maxLength={256} placeholder={defaultName} enterKeyHint="send" autoComplete="off"
+              <input id="name" placeholder={defaultName} enterKeyHint="send" autoComplete="off"
                      value={name} onChange={event => setName(event.currentTarget.value)}
                      onKeyDown={event => {
                        if (event.key === "Enter" && !event.repeat && !event.nativeEvent.isComposing) {

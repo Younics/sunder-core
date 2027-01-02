@@ -158,19 +158,13 @@ export async function verifyNodePackageArtifacts({
       `${item.archive} README must identify the GPL-3.0 license.`);
 
     if (item.name === "@younics/create-sunder-package") {
-      for (const template of ["template", "template-react-node"]) {
-        const templateManifest = readArchiveJson(archivePath, `package/${template}/package.json`);
-        assert(templateManifest.engines?.node === REQUIRED_NODE_ENGINE,
-          `${template} must require Node '${REQUIRED_NODE_ENGINE}'.`);
-        assert(templateManifest.dependencies?.["@younics/sunder-sdk"] === npmVersionRange,
-          `${template} must depend on @younics/sunder-sdk '${npmVersionRange}'.`);
-        assert(typeof templateManifest.devDependencies?.["@younics/sunder-package-tool"] === "string",
-          `${template} must declare its package-tool dependency independently.`);
-        if (template === "template-react-node") {
-          assert(templateManifest.devDependencies?.vite === `^${viteVersion}`,
-            `${template} must depend on Vite '^${viteVersion}'.`);
-        }
-      }
+      const template = readArchiveJson(archivePath, "package/template/package.json");
+      assert(template.engines?.node === REQUIRED_NODE_ENGINE,
+        `The shared template must require Node '${REQUIRED_NODE_ENGINE}'.`);
+      assert(template.dependencies?.["@younics/sunder-sdk"] === npmVersionRange,
+        `The shared template must depend on @younics/sunder-sdk '${npmVersionRange}'.`);
+      assert(typeof template.devDependencies?.["@younics/sunder-package-tool"] === "string",
+        "The shared template must declare its package-tool dependency independently.");
     }
 
     const bytes = await readFile(archivePath);

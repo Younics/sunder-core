@@ -55,13 +55,11 @@ export async function synchronize(check = false) {
   generated.set("languages/typescript/node/.nvmrc", policy.node + "\n");
   generated.set("languages/csharp/dotnet/packages/Sunder.Package.Templates/templates/sunder-package/Sunder.Package.Template/global.json",
     JSON.stringify({ sdk: { version: policy.dotnetSdk, rollForward: "disable", allowPrerelease: false } }, null, 2) + "\n");
-  for (const folder of ["template", "template-react-node"]) {
-    const base = `languages/typescript/node/packages/create-sunder-package/${folder}`;
-    generated.set(`${base}/.node-version`, policy.node + "\n");
-    const manifest = JSON.parse(await readFile(path.join(root, base, "package.json"), "utf8"));
-    manifest.packageManager = `npm@${policy.npm}`;
-    generated.set(`${base}/package.json`, JSON.stringify(manifest, null, 2) + "\n");
-  }
+  const base = "languages/typescript/node/packages/create-sunder-package/template";
+  generated.set(`${base}/.node-version`, policy.node + "\n");
+  const manifest = JSON.parse(await readFile(path.join(root, base, "package.json"), "utf8"));
+  manifest.packageManager = `npm@${policy.npm}`;
+  generated.set(`${base}/package.json`, JSON.stringify(manifest, null, 2) + "\n");
   for (const [relative, content] of generated) {
     const filename = path.join(root, relative);
     if (check) {

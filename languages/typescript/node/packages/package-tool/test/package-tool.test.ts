@@ -830,10 +830,10 @@ test("public package tooling contains no embedded Node or SEA production surface
   const createPackage = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", "package.json"), "utf8")) as PackageJson;
   assert.equal(toolPackage.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
   assert.equal(createPackage.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
-  for (const template of ["template", "template-react-node"]) {
-    const value = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", template, "package.json"), "utf8")) as PackageJson;
-    assert.equal(value.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
-    assert.equal(value.devDependencies?.["@younics/sunder-package-tool"], ">=1.4.0 <2.0.0");
+  const value = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package/template/package.json"), "utf8")) as PackageJson;
+  assert.equal(value.dependencies?.["@younics/sunder-sdk"], ">=1.1.0 <2.0.0");
+  assert.equal(value.devDependencies?.["@younics/sunder-package-tool"], ">=1.4.0 <2.0.0");
+  for (const template of ["template", "template-ui-node"]) {
     const config = JSON.parse(await readFile(resolve(packageRoot, "..", "create-sunder-package", template, "sunder.package.json"), "utf8")) as {
       readonly workerCapabilities?: readonly string[];
     };

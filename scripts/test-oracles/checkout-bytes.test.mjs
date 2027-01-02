@@ -16,7 +16,7 @@ test("Windows checkout preserves byte-verified platform contracts and RPC schema
     "specs/rpc/v1/authoring/authoring-receipt.schema.json",
     "languages/csharp/dotnet/packages/Sunder.Sdk.Stacks/Contracts/sunder.stack.contributor.rpc.json",
     "languages/typescript/node/packages/create-sunder-package/template/sunder-contracts.lock.json",
-    "languages/typescript/node/packages/create-sunder-package/template-react-node/sunder-contracts.lock.json",
+    "languages/typescript/node/packages/create-sunder-package/template-ui-node/sunder.package.json",
     "languages/typescript/node/packages/package-tool/test/historical-csharp-owned.json",
   ]) {
     const blob = spawnSync("git", ["cat-file", "blob", `HEAD:${path}`], { cwd: root });

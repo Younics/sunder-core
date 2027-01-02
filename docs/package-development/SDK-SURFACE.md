@@ -18,8 +18,10 @@ follow the [compatibility policy](../SUNDER-SDK-COMPATIBILITY.md).
 
 - **Implement or consume a service.** Start with [ordinary service definitions](IMPLEMENTATION-FIRST-RPC.md),
   `SunderContent` and generated clients. In Node use `defineService`, `ServiceContext`
-  and `WorkerContext`. The [browser and React entry points](NODE-SDK-REFERENCE.md#use-generated-apis)
-  provide `createBrowserContext`, `ApiProvider` and `useApi`.
+  and `WorkerContext`. Portable views use `createUiContext(Self, view)` from
+  `@younics/sunder-sdk/ui`. The [React adapter](NODE-SDK-REFERENCE.md#use-generated-apis)
+  supplies `ApiProvider` and `useApi`. `createBrowserContext` in `/browser` is
+  specific to a native App's web bridge.
 - **Wire an App module by hand.** `ISunderAppPackageModule`, the contribution
   registries and `PackageViewRegistration` are for manual composition. For ordinary
   views, use `SunderPackageView` or `SunderPackageSettingsView`.
@@ -51,7 +53,8 @@ node scripts/compatibility/inspect-sdk-surface.mjs > sdk-surface-review.json
 ```
 
 This read-only report enumerates every type/member in the current developer-assembly
-API snapshots and every semantic export of the SDK's five explicit npm entry points,
+API snapshots and every semantic export of the SDK's six npm entry points
+(`.`, `/ui`, `/react`, `/browser`, `/core` and `/generated`),
 plus the package-tool API, with source input hashes and a usage category. The report
 classifies npm exports by public name and entry point, so aliases can have different
 uses even when they share an implementation. API snapshot tests independently

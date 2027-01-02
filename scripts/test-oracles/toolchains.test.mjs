@@ -24,10 +24,8 @@ test("toolchain checks accept only checkout newline differences and writers reta
     "global.json",
     "languages/typescript/node/.nvmrc",
     "languages/csharp/dotnet/packages/Sunder.Package.Templates/templates/sunder-package/Sunder.Package.Template/global.json",
-    ...["template", "template-react-node"].flatMap(folder => [
-      `languages/typescript/node/packages/create-sunder-package/${folder}/.node-version`,
-      `languages/typescript/node/packages/create-sunder-package/${folder}/package.json`,
-    ]),
+    "languages/typescript/node/packages/create-sunder-package/template/.node-version",
+    "languages/typescript/node/packages/create-sunder-package/template/package.json",
   ];
   const run = (...args) => spawnSync(process.execPath, [resolve(root, "scripts/toolchains.mjs"), ...args], {
     cwd: root, encoding: "utf8",

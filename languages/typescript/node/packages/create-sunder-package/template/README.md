@@ -15,16 +15,16 @@ sunder runtime ensure sunder.runtime.node ">=24.18.1 <25.0.0" sunder.node-worker
 sunder dev package run dist/sunder-dev --watch
 ```
 
-This is a **headless** package: it runs a service without adding a desktop view.
-The starter tests exercise its greeting, streaming, and cancellation behavior.
+This is a **headless** package. Its Worker runs on the Host. The tests exercise
+its greeting, Unicode input and cancellation behavior without starting Sunder.
 
 ## Customize the service
 
-Open the `src/services` file selected by `services.module` in `sunder.package.json`.
-It exports a `messages` service with `send` and `watch` methods.
+Open `__SUNDER_SERVICE_SOURCE__`. It exports the private `greetings` service.
+Its `greet` method takes a `GreetRequest` with one required string, `name`.
 
-1. Change the greeting returned by `send`.
-2. Update the expected greeting in `test/package.test.cjs`.
+1. Change the greeting returned by `greet`.
+2. Update the expected greeting in `tests/package.test.cjs`.
 3. Run `npm test` to check source types and service behavior.
 4. Add typed methods for your own integration or automation logic.
 

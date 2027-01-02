@@ -24,7 +24,8 @@ public sealed class GeneratedTemplateRuntimeHostSmokeTests(
         await RunSmokeAsync(
             RequiredDirectory("SUNDER_NODE_TEMPLATE_DEV_PATH"),
             receipt,
-            "node-template");
+            "node-template",
+            Environment.GetEnvironmentVariable("SUNDER_NODE_TEMPLATE_CONTRACT") ?? "greetings");
     }
 
     [ExternalArtifactFact(
@@ -38,14 +39,18 @@ public sealed class GeneratedTemplateRuntimeHostSmokeTests(
         await RunSmokeAsync(
             RequiredDirectory("SUNDER_DOTNET_TEMPLATE_DEV_PATH"),
             receipt,
-            "dotnet-template");
+            "dotnet-template",
+            Environment.GetEnvironmentVariable("SUNDER_DOTNET_TEMPLATE_CONTRACT") ?? "greetings");
     }
 
     private async Task RunSmokeAsync(
         string packagePath,
         ExecutionRuntimeReceiptV1 receipt,
-        string runtime)
+        string runtime,
+        string contract)
     {
+        Assert.True(contract == "greetings" || contract == (runtime == "dotnet-template" ? "sample" : "messages"),
+            $"Unexpected {runtime} contract: {contract}");
         CurrentRidRuntimeHostTestSupport.AssertPackageContainsNoRuntime(packagePath);
         var root = CurrentRidRuntimeHostTestSupport.CreateRoot(runtime);
         var paths = new RuntimePackagePaths(Path.Combine(root, "runtime-host"));
@@ -76,12 +81,13 @@ public sealed class GeneratedTemplateRuntimeHostSmokeTests(
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var context = new SunderRpcInvocationContext(provider.PackageId, provider.PackageVersion,
                 provider, DateTimeOffset.UtcNow.AddSeconds(30), 1, deadline.Token);
-            if (runtime == "dotnet-template" && Environment.GetEnvironmentVariable("SUNDER_DOTNET_TEMPLATE_CONTRACT") != "sample")
-            {
+            if (runtime == "dotnet-template")
                 Assert.DoesNotContain(Directory.EnumerateFiles(packagePath, "*.dll", SearchOption.AllDirectories),
                     path => Path.GetFileName(path).Contains(".Protocol", StringComparison.Ordinal));
-                Assert.Equal(package.Source.PackageId + ".greetings", provider.ContractId);
-                Assert.Equal(package.Source.Manifest!.Version, provider.ContractVersion);
+            Assert.Equal(package.Source.PackageId + "." + contract, provider.ContractId);
+            Assert.Equal(package.Source.Manifest!.Version, provider.ContractVersion);
+            if (contract == "greetings")
+            {
                 foreach (var name in new[] { "Ada", "Český  日本語", "a\0b", string.Concat(Enumerable.Repeat("🌻", 256)) })
                 {
                     var response = await registration.Handler.InvokeUnaryAsync(context, "greetings", "greet",
@@ -92,12 +98,8 @@ public sealed class GeneratedTemplateRuntimeHostSmokeTests(
                     await Assert.ThrowsAsync<ProcessRpcProviderFaultException>(async () => await registration.Handler.InvokeUnaryAsync(
                         context, "greetings", "greet", JsonSerializer.SerializeToElement(request), deadline.Token));
             }
-            else if (runtime == "dotnet-template")
+            else if (contract == "sample")
             {
-                Assert.DoesNotContain(Directory.EnumerateFiles(packagePath, "*.dll", SearchOption.AllDirectories),
-                    path => Path.GetFileName(path).Contains(".Protocol", StringComparison.Ordinal));
-                Assert.Equal(package.Source.PackageId + ".sample", provider.ContractId);
-                Assert.Equal(package.Source.Manifest!.Version, provider.ContractVersion);
                 var response = await registration.Handler.InvokeUnaryAsync(context, "sample", "greet",
                     JsonSerializer.SerializeToElement("source template"), deadline.Token);
                 Assert.Equal("Hello, source template!", response.GetString());
@@ -108,8 +110,6 @@ public sealed class GeneratedTemplateRuntimeHostSmokeTests(
             }
             else
             {
-                Assert.Equal(package.Source.PackageId + ".messages", provider.ContractId);
-                Assert.Equal(package.Source.Manifest!.Version, provider.ContractVersion);
                 var request = JsonSerializer.SerializeToElement(new { message = "managed runtime" });
                 var response = await registration.Handler.InvokeUnaryAsync(context, "messages", "send", request, deadline.Token);
                 Assert.Equal($"Hello from {package.Source.Manifest!.Name}: managed runtime", response.GetString());

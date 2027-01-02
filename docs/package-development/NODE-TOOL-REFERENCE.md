@@ -16,7 +16,7 @@ distribution. The Host launches it with `sunder.runtime.node`, range
   "id": "example.package",
   "name": "Example",
   "version": "1.0.0",
-  "services": { "module": "src/services.ts" }
+  "services": { "module": "src/services/greetings.ts" }
 }
 ```
 

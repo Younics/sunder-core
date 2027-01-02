@@ -189,13 +189,15 @@ class PackageReleaseTests(unittest.TestCase):
             records = sdk.c.decode((feed / "test-feed.json").read_bytes())["packages"]
             self.assertEqual([(row["name"], row["version"]) for row in primary],
                              [(row["name"], row["version"]) for row in records])
-            self.assertFalse(any("retainedLegacyStarter" in row or "retainedSampleStarter" in row for row in records))
+            self.assertFalse(any("retainedLegacyStarter" in row or "retainedContract" in row for row in records))
 
             creator = "@younics/create-sunder-package"
-            for selected, template_version in ((True, "1.5.0"), (False, "1.5.0"), (True, "1.6.0"), (False, "1.6.0")):
-                with self.subTest(candidate=selected, template=template_version):
+            for selected, template_version, creator_version in (
+                    (True, "1.5.0", "1.4.0"), (False, "1.5.0", "1.4.0"), (True, "1.6.0", "1.5.0"),
+                    (False, "1.6.0", "1.5.0"), (False, "1.7.0", "1.6.0")):
+                with self.subTest(candidate=selected, template=template_version, creator=creator_version):
                     rows = [dict(kind=kind, name=name, version=version, archive=metadata.archive_name(kind, name, version), selected=selected)
-                            for kind, name, version in (("nuget", template, template_version), ("npm", creator, "1.4.0"))]
+                            for kind, name, version in (("nuget", template, template_version), ("npm", creator, creator_version))]
                     for row in rows:
                         write_package(candidate / row["archive"], row["name"], row["version"])
                     output = root / f"{selected}-{template_version}"
@@ -203,9 +205,10 @@ class PackageReleaseTests(unittest.TestCase):
                          patch.object(sdk, "download_dependency", side_effect=download):
                         sdk.feed(dict(packages=rows), candidate, output)
                     for row in sdk.c.decode((output / "test-feed.json").read_bytes())["packages"]:
-                        old_preset = row["name"] == creator or template_version == "1.5.0"
+                        old_preset = row["version"] == ("1.4.0" if row["name"] == creator else "1.5.0")
                         self.assertEqual(not selected and old_preset, row.get("retainedLegacyStarter", False))
-                        self.assertEqual(not selected and row["name"] == template, row.get("retainedSampleStarter", False))
+                        old_contract = "sample" if row["name"] == template else "messages"
+                        self.assertEqual(None if selected or template_version == "1.7.0" else old_contract, row.get("retainedContract"))
 
     def test_protected_main_source_is_automatic_not_an_approval_variable(self):
         plan = sdk.select(self.packages, SOURCE, [], lambda _: None)

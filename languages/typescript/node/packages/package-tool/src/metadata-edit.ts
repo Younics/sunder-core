@@ -10,6 +10,8 @@ import { preparePrivateMetadataInvalidationLocked, withPrivateMetadataOutputLeas
 import { withOutputLeases } from "./output";
 
 const journalName = ".sunder-builder-metadata.transaction.json";
+const services = ["src/services/greetings.ts", "src/services/greetings.js"];
+const greetingMethod = ".greetings:greetings:greet";
 interface Change { readonly path: string; readonly beforeBase64: string; readonly afterBase64: string }
 export interface PrivateMetadataEdit {
   readonly schemaVersion: 1; readonly expectedPackageId: string;
@@ -25,7 +27,7 @@ export async function editPrivateProjectMetadata(root: string, request: PrivateM
   if (baseline.baseline) throw new Error("metadata.history: Retained owned baseline/history prevents automatic ID editing.");
   const paths = new Set<string>();
   for (const change of request.edits) {
-    if (!["sunder.package.json", "src/services.ts", "src/services.js", "app/src/App.tsx", "app/src/App.jsx", "app/index.html"].includes(change.path) || paths.has(change.path))
+    if ((change.path !== "sunder.package.json" && !services.includes(change.path)) || paths.has(change.path))
       throw new Error("metadata.request: Only unique starter metadata files may be edited.");
     paths.add(change.path);
     for (const bytes of [change.beforeBase64, change.afterBase64]) if (typeof bytes !== "string" || bytes.length > 8_388_608 || Buffer.from(bytes, "base64").toString("base64") !== bytes) throw new Error("metadata.request: Invalid source snapshot.");
@@ -47,48 +49,51 @@ export async function editPrivateProjectMetadata(root: string, request: PrivateM
     await verify(true);
     const history = await captureHistory(root, request.expectedPackageId);
     const project = await loadProject(root);
-    if (project.config.id !== request.expectedPackageId || project.config.services?.module !== "src/services.ts" && project.config.services?.module !== "src/services.js") throw new Error("metadata.identity: Select the original private starter source.");
+    const module = project.config.services?.module;
+    if (project.config.id !== request.expectedPackageId || project.config.app || !module || !services.includes(module)
+        || request.edits.some(change => change.path !== "sunder.package.json" && change.path !== module))
+      throw new Error("metadata.identity: Select the original private starter source.");
     if (project.ownedRpc?.imports.contracts.length || project.ownedRpc?.importedProviders.length) throw new Error("metadata.identity: Imported identities require manual review; preserve the foreign import lock.");
     const before = JSON.parse(Buffer.from(configEdit.beforeBase64, "base64").toString()) as Record<string, unknown>;
     const after = parseConfigEdit(configEdit);
     const newId = after.id; const newName = after.name;
-    if (typeof newId !== "string" || !isPackageId(newId) || !isPackageId(newId + ".messages.provider") || !isPackageId(newId + ".main") || typeof newName !== "string"
+    if (typeof newId !== "string" || !isPackageId(newId) || !isPackageId(newId + ".greetings.provider") || !isPackageId(newId + ".main") || typeof newName !== "string"
       || !newName.length || newName.length > 256 || newName.trim() !== newName || /\p{Cc}/u.test(newName)) throw new Error("metadata.identity: Invalid package or derived metadata.");
     const allowed = structuredClone(before); allowed.id = newId; allowed.name = newName;
-    const presentation = (allowed.app ?? allowed.ui) as { views: Array<{
-      viewId: string; displayName: string; access?: { rpcMethods?: string[] };
+    const presentation = allowed.ui as { views: Array<{
+      viewId: string; route: string; displayName: string; access?: { rpcMethods?: string[] };
     }> } | undefined;
     if (allowed.ui && project.config.ui?.links?.length)
       throw new Error("metadata.identity: Custom view links require manual review.");
     if (presentation) for (const view of presentation.views) {
-      if (view.viewId !== project.config.id + ".main") throw new Error("metadata.identity: Custom view identities require manual review.");
+      if (view.viewId !== project.config.id + ".main" || view.route !== "/" + view.viewId)
+        throw new Error("metadata.identity: Custom view identities require manual review.");
       view.viewId = newId + ".main";
-      if (allowed.ui) {
-        const access = view.access;
-        if (!access || Object.keys(access).length !== 1 || access.rpcMethods?.length !== 1
-            || access.rpcMethods[0] !== project.config.id + ".messages:messages:send")
-          throw new Error("metadata.identity: Custom portable access requires manual review.");
-        access.rpcMethods[0] = newId + ".messages:messages:send";
-      }
+      view.route = "/" + view.viewId;
+      const access = view.access;
+      if (!access || Object.keys(access).length !== 1 || access.rpcMethods?.length !== 1
+          || access.rpcMethods[0] !== project.config.id + greetingMethod)
+        throw new Error("metadata.identity: Custom portable access requires manual review.");
+      access.rpcMethods[0] = newId + greetingMethod;
       if (view.displayName === project.config.name) {
         if (newName.length > 128) throw new Error("metadata.identity: Mirrored view names must fit the 128-character view limit.");
         view.displayName = newName;
       }
     }
     if (JSON.stringify(allowed) !== JSON.stringify(after)) throw new Error("metadata.request: Only config id/name and mirrored starter views may change.");
-    for (const edit of request.edits.filter(change => change.path !== "sunder.package.json")) {
-      const oldText = Buffer.from(edit.beforeBase64, "base64").toString(); const newText = Buffer.from(edit.afterBase64, "base64").toString();
-      if (normalizeMirrors(edit.path, oldText, project.config.id, project.config.name) !== normalizeMirrors(edit.path, newText, newId, newName))
-        throw new Error(`metadata.request: Unrecognized source edits: ${edit.path}`);
-    }
     // The full compiler analysis proves current source is private. Explicit identity overrides are not starter metadata.
-    const service = ts.createSourceFile(project.config.services.module, project.ownedRpc!.source, ts.ScriptTarget.Latest, true);
+    const service = ts.createSourceFile(module, project.ownedRpc!.source, ts.ScriptTarget.Latest, true);
+    const edit = request.edits.find(change => change.path === module);
+    const updated = edit ? ts.createSourceFile(module, Buffer.from(edit.afterBase64, "base64").toString(), ts.ScriptTarget.Latest, true) : service;
+    if (normalizeName(service, project.config.name) !== normalizeName(updated, newName))
+      throw new Error(`metadata.request: Unrecognized source edits: ${module}`);
     let custom = false;
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAssignment(node) && ["contractId", "providerId", "serviceId", "exposure", "version"].includes(node.name.getText(service).replace(/["']/gu, ""))) custom = true;
       ts.forEachChild(node, visit);
     }; visit(service);
-    if (custom || project.contracts.some(contract => !contract.imported && (contract.contractKey !== "messages" || contract.exposure !== "package" || contract.descriptor.contractId !== project.config.id + ".messages")))
+    if (custom || project.contracts.length !== 1 || project.contracts.some(contract => contract.imported || contract.contractKey !== "greetings"
+        || contract.exposure !== "package" || contract.descriptor.contractId !== project.config.id + ".greetings"))
       throw new Error("metadata.identity: Custom/public service identities require manual review.");
     const invalidate = await preparePrivateMetadataInvalidationLocked(project);
     await verify(true);
@@ -129,25 +134,15 @@ function parseConfigEdit(edit: Change): Record<string, unknown> {
     } ts.forEachChild(node, visit);
   }; visit(tree); return value;
 }
-function normalizeMirrors(path: string, text: string, id: string, name: string): string {
-  if (path === "app/index.html") {
-    const titles = [...text.matchAll(/<title>([^<]*)<\/title>/gu)];
-    const decode = (value: string): string => value.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|#39);/giu, (_, entity: string) => entity.startsWith("#x") ? String.fromCodePoint(parseInt(entity.slice(2), 16)) : entity.startsWith("#") ? String.fromCodePoint(Number(entity.slice(1))) : ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[entity]!));
-    if (titles.length === 1 && decode(titles[0]![1]!) === name) return text.replace(/<title>[^<]*<\/title>/u, "<title>@metadata-name</title>");
-    return text;
-  }
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const edits: Array<{ start: number; end: number; text: string }> = [];
+function normalizeName(source: ts.SourceFile, name: string): string {
   for (const statement of source.statements) if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const) {
     for (const declaration of statement.declarationList.declarations) {
       if (!ts.isIdentifier(declaration.name) || !declaration.initializer || !ts.isStringLiteral(declaration.initializer)) continue;
-      const key = declaration.name.text;
-      if (key === "packageName" && declaration.initializer.text === name || key === "packageId" && path.startsWith("app/") && declaration.initializer.text === id)
-        edits.push({ start: declaration.initializer.getStart(source), end: declaration.initializer.end, text: JSON.stringify("@metadata-" + key) });
+      if (declaration.name.text === "packageName" && declaration.initializer.text === name)
+        return JSON.stringify([source.text.slice(0, declaration.initializer.getStart(source)), source.text.slice(declaration.initializer.end)]);
     }
   }
-  for (const edit of edits.sort((a, b) => b.start - a.start)) text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
-  return text;
+  return JSON.stringify([source.text]);
 }
 async function durable(path: string, bytes: Buffer): Promise<void> {
   const handle = await open(path, "wx"); try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }

@@ -3,7 +3,7 @@ const { readFile } = require("node:fs/promises");
 const test = require("node:test");
 
 test("the compiled panel needs no imports and reflects the pending request", async () => {
-  const { panelLabels } = await import("../src/labels.mjs");
+  const { panelLabels } = await import("../src/views/labels.mjs");
   const data = await readFile("bundle/panel.wasm");
   const module = await WebAssembly.compile(data);
   assert.deepEqual(WebAssembly.Module.imports(module), []);

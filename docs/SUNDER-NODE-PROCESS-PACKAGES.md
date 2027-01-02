@@ -1,30 +1,36 @@
 # Sunder TypeScript And JavaScript Service Packages
 
-Build a Node service or a React-backed desktop panel for Sunder. For a step-by-step
+Build a Node service or a panel for Sunder Desktop and Browser. For a step-by-step
 first project, start with the [initializer tutorial](../languages/typescript/node/packages/create-sunder-package/README.md).
 This guide covers service authoring, runtime integration, packaging, and UI lifetimes.
 
 `npm create @younics/sunder-package@latest` scaffolds a runtime-backed service package. Choose
 `--language ts` (the default) or `--language js` for independently authored checked
-JavaScript. The `node` preset supplies a Worker; `react-node` adds a hosted React/Vite
-web App to the same universal package. Service source uses `defineService`; tooling
+JavaScript. The `node` preset supplies a Worker. `ui-node` adds a portable DOM or
+Wasm view and `react-node` adds a portable React view. `--service-language ts|js`
+chooses the Worker independently. Service source uses `defineService`; tooling
 generates the Worker bootstrap, registrations, codecs and package-local clients.
 
 The Worker is one bundled CommonJS module at `bin/worker.cjs`; the package contains
 no Node executable or runtime distribution. The Host launches the module through an
 exact, separately trusted Node 24 execution runtime.
 
-These are authoring presets, not a closed package model. The canonical format permits future Python, Rust, Go, and other Worker toolchains, while `web` App targets are framework-agnostic. Every toolchain must emit the canonical Manifest V1, content index, payload layers, exact-RID target records, and a module ABI supported by an approved execution runtime.
+Each view preset produces one manifest V3 UI inventory with an ES module entry
+point. Both clients use the same verified view. A headless package only needs
+the Worker targets and their contracts.
 
 ## npm Package Boundaries
 
 | Package | Included subset |
 | --- | --- |
-| `@younics/sunder-sdk` | `defineService`, source-typed semantic options, managed `context.api(token)`, Worker V2 package APIs and advanced descriptor/wire APIs. Browser ownership is in `/browser`; the optional `/react` adapter supplies `ApiProvider`/`useApi`. |
-| `@younics/sunder-package-tool` | TS/checked-JS service analysis, generated `#sunder/api` runtime/types, public lifecycle and exact imports, development output, exact-RID Worker/web leaves, managed smoke and package aggregation. |
-| `@younics/create-sunder-package` | `node` and `react-node` presets in TS or genuine JS/JSX. |
+| `@younics/sunder-sdk` | `defineService`, `context.api(token)`, Worker V2, descriptor and wire APIs. `/ui` owns portable view contexts. The optional `/react` adapter supplies `ApiProvider` and `useApi`. |
+| `@younics/sunder-package-tool` | TS/checked-JS service analysis, generated `#sunder/api` runtime/types, public lifecycle and exact imports, development output, exact-RID Workers, portable UI, managed smoke and package aggregation. |
+| `@younics/create-sunder-package` | `node`, `ui-node` and `react-node` presets. |
 
-The Node SDK intentionally has a narrower surface than the .NET SDK family. Worker code receives Host-mediated settings, state, files, secrets, role-local workspace, storage migrations, structured logging, callbacks, auth, RPC, and staged lifecycle callbacks. It does not expose App modules, managed Stack adapters, Avalonia, Registry clients, or package install/update APIs. Browser code uses `#sunder/api` with `@younics/sunder-sdk/browser` and, optionally, `@younics/sunder-sdk/react`; the main export is for Node and build contexts. React is an optional peer, not a dependency of headless Workers.
+Worker code receives Host-mediated settings, state, files, secrets, role-local
+workspace, storage migrations, structured logging, callbacks, auth, RPC and
+staged lifecycle callbacks. Views use `#sunder/api` and browser-safe SDK entry
+points. React is an optional peer. The root SDK export is for Node and tooling.
 
 ## Author Ordinary Services
 
@@ -37,11 +43,12 @@ Configure the source module in `sunder.package.json`:
   "name": "Example package",
   "version": "1.0.0",
   "workerCapabilities": [],
-  "services": { "module": "src/services.ts" }
+  "services": { "module": "src/services/greetings.ts" }
 }
 ```
 
-For TypeScript, `src/services.ts` can contain:
+The starter's `greetings.greet` accepts the named request `{ name: string }`.
+For a second service with a scalar argument, add this export in the same module:
 
 ```ts
 import { defineService } from "@younics/sunder-sdk";
@@ -53,7 +60,7 @@ export const greeting = defineService({
 });
 ```
 
-For JavaScript, configure `src/services.js` and write checked JSDoc directly:
+For JavaScript, configure `src/services/greetings.js` and use checked JSDoc:
 
 ```js
 // @ts-check
@@ -83,7 +90,7 @@ are not a second authoring mode.
 ## Managed Package APIs And Lifecycle
 
 Generation publishes `#sunder/api` JS and `.d.ts` together. The creator supplies the
-ordinary package-import mapping used by tsc/checkJs, editors and Vite. In the
+ordinary package-import mapping used by tsc/checkJs, editors and esbuild. In the
 Worker, `configure` receives the `WorkerContext` that provides `api(token)`.
 Each handler can pass its own `ServiceContext.signal` to nested calls.
 See [calling the Agent catalog from a service](package-development/NODE-SDK-REFERENCE.md#use-generated-apis).
@@ -108,7 +115,12 @@ cannot be hidden by demotion, removal or baseline deletion. Explicit
 `retiredPrivateContracts` archive. Publication import validates exact package bytes
 and Registry evidence; a private-only import has no baseline transition.
 
-Tokens grant no authority. Private owner App use defaults to required applicable
+Tokens grant no authority. Portable views declare each method they use. An
+owned provider gives the view a required `ui` contract use for the selected
+methods, even after the service becomes public. The installed grant is still
+checked by the Host.
+
+For native App targets, private owner App use defaults to required applicable
 actions. Ordinary owned concrete public services default to optional App readiness
 and all applicable actions, so making a private service public preserves its own
 UI access without another role flag. Explicit `appUse` overrides readiness/actions.
@@ -173,9 +185,9 @@ npm run package
 ```
 
 - `sunder:dev` watches sources and emits `dist/sunder-dev` with the same manifest, `bin/worker.cjs` entry point, and execution-runtime requirement as production.
-- `build` emits a thin Runtime leaf and optional web App leaf for the selected exact RID. The module is RID-neutral, so all six target records may be built on one supported development host.
+- `build` emits a thin Runtime leaf for the selected exact RID. The module is RID-neutral, so all six target records may be built on one supported development host.
 - `smoke` passes the canonical development package to `sunder dev package smoke`; it never invokes local Node directly.
-- `package` builds all six exact-RID Runtime leaves, plus six App leaves when configured, and deterministically aggregates them into one universal `.sunderpkg`.
+- `package` builds all six exact-RID Runtime leaves and aggregates them with the optional view into one universal `.sunderpkg`.
 
 Managed smoke requires a verified execution runtime for the current RID. Acquire one
 through the Host's official vendor source:
@@ -227,7 +239,7 @@ Every successful package writes deterministic `<id>.<version>.package-evidence.j
 
 These leaves are also accepted by `AggregateSunderPackageTask`. In a primary .NET package project, include them as `SunderNodePackageTargetLeaf` items with `DiscoveryRoot` set to the same `dist/targets` root used by the producer. Do not include two leaves for the same role/RID key.
 
-## React And WebView Template
+## Portable React template
 
 Create a combined package with:
 
@@ -239,52 +251,48 @@ npm test
 npm run sunder:dev
 ```
 
-Use `--language ts` for TypeScript/TSX. Both variants contain a Vite/React `web` App
-and a generated Worker. The Host injects exact `sunder.bridge.v1` APIs carrying
-opaque provider handles; web code never receives Runtime credentials, local
-filesystem paths or broker endpoint references. Manifest-declared RPC actions
-remain default-deny outside the exact installed grant.
-
-Catalog entries include the Host-stamped activation ID, epoch and session
-generation needed for exact typed-service binding. Their `endpointReference` is
-the same document-local opaque alias as `providerHandle`, **not** a broker endpoint
-reference. Invocation still requires that document's handle, origin and nonce;
-raw broker references cannot be used as handles. Navigation retires those aliases.
-Do not treat a document-local alias as a portable broker endpoint.
-
-For [system permission checks and setup](package-development/SYSTEM-PERMISSIONS.md),
-set `app.systemPermissions` to `true` in `sunder.package.json`. This adds
-`system-permissions.v1` only to web App targets. Call `getSunder().systemPermissions`
-from the active package document. Navigation cancels its pending requests.
+Use `--language ts` for TypeScript/TSX. The generated view opens at
+`/my.company.package.main` and requests `my.company.package.greetings:greetings:greet`.
+The generated browser client can invoke that method through the current view's
+service connection. Host credentials and local filesystem access stay on the Host.
+When editing the view, run `npm run bundle -- --watch` in another terminal.
 
 ## Browser And React Lifetimes
 
-These examples consume the `greeting` service above. A plain DOM view owns one
-browser context and returns a teardown function to its UI/root owner:
+These examples call the starter's private `greetings` service. A plain DOM
+view owns one context for its lifetime:
 
 ```ts
-import { createBrowserContext } from "@younics/sunder-sdk/browser";
+import { createUiContext, type UiMount } from "@younics/sunder-sdk/ui";
 import { Self } from "#sunder/api";
 
-export function mountGreeting(button: HTMLButtonElement, output: HTMLElement) {
-  const context = createBrowserContext(Self);
+export const mount: UiMount = view => {
+  const context = createUiContext(Self, view);
   const api = context.api(Self);
+  const button = document.createElement("button");
+  button.textContent = "Say hello";
+  const output = document.createElement("output");
+  view.root.append(button, output);
   async function greet() {
+    if (button.disabled || view.signal.aborted) return;
+    button.disabled = true;
     try {
-      const message = await api.greeting.greet("Sunder");
-      if (!context.signal.aborted) output.textContent = message;
-    } catch (error) {
-      if (!context.signal.aborted) {
-        output.textContent = error instanceof Error ? error.message : "Service unavailable";
-      }
+      const message = await api.greetings.greet({ name: "Ada" }, { signal: view.signal });
+      if (!view.signal.aborted) output.textContent = message;
+    } catch {
+      if (!view.signal.aborted) output.textContent = "Service unavailable";
+    } finally {
+      if (!view.signal.aborted) button.disabled = false;
     }
   }
   button.addEventListener("click", greet);
-  return () => {
+  return { async dispose() {
     button.removeEventListener("click", greet);
-    context.dispose();
-  };
-}
+    button.remove();
+    output.remove();
+    await context.disposeAsync();
+  } };
+};
 ```
 
 For React, keep the root owner outside component effects, provide it once, and use
@@ -294,7 +302,7 @@ the optional hook adapter. This JSX is ordinary JavaScript:
 // @ts-check
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { createBrowserContext } from "@younics/sunder-sdk/browser";
+import { createUiContext } from "@younics/sunder-sdk/ui";
 import { ApiProvider, useApi } from "@younics/sunder-sdk/react";
 import { Self } from "#sunder/api";
 
@@ -303,7 +311,7 @@ function Greeting() {
   const [message, setMessage] = useState("Loading…");
   useEffect(() => {
     const cancellation = new AbortController();
-    void api.greeting.greet("Sunder", { signal: cancellation.signal }).then(
+    void api.greetings.greet({ name: "Ada" }, { signal: cancellation.signal }).then(
       value => { if (!cancellation.signal.aborted) setMessage(value); },
       error => {
         if (!cancellation.signal.aborted) {
@@ -316,24 +324,31 @@ function Greeting() {
   return <p aria-live="polite">{message}</p>;
 }
 
-/** @param {HTMLElement} element */
-export function mountGreeting(element) {
-  const context = createBrowserContext(Self);
-  const root = createRoot(element);
+/** @param {import("@younics/sunder-sdk/ui").UiContext} view */
+export function mount(view) {
+  const context = createUiContext(Self, view);
+  const root = createRoot(view.root);
   root.render(<StrictMode><ApiProvider context={context}><Greeting /></ApiProvider></StrictMode>);
-  return () => {
+  return { async dispose() {
     root.unmount();
-    context.dispose();
-  };
+    await context.disposeAsync();
+  } };
 }
 ```
 
-Call the returned teardown when removing the UI root. `ApiProvider` supplies the
-application-owned context; it does not dispose that root for you. `useApi` owns an
-effect-scoped child, so StrictMode cleanup/remount and multiple roots stay isolated.
-Invoke services from effects or event handlers, not during render. Neither example
-polls the bridge: `createBrowserContext` waits for `sunder:ready`, validates the
-immutable bridge and follows its native signal and document retirement.
+The shell calls `dispose` when retiring a view. `ApiProvider` supplies the
+view's context. Each `useApi` hook owns an effect-scoped child, so StrictMode
+cleanup/remount and multiple roots stay isolated. Invoke services from effects
+or event handlers.
+
+### Native App documents
+
+The separate `web` App target uses `createBrowserContext(Self)` and the
+`sunder.bridge.v1` document bridge. The Host binds opaque provider handles to the
+current document, origin and nonce. Navigation retires those handles and cancels
+pending requests. For [system permission checks](package-development/SYSTEM-PERMISSIONS.md),
+`app.systemPermissions: true` adds `system-permissions.v1` to web App targets
+only. Portable views use the `sunder.ui.v1` contract described above.
 
 ### Advanced RPC Boundaries
 

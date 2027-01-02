@@ -23,7 +23,7 @@ const packageDefinitions = [
     name: "@younics/create-sunder-package",
     archive: `younics-create-sunder-package-${VERSION}.tgz`,
     maximumBytes: 1024 * 1024,
-    requiredEntries: ["dist/cli.js", "template/package.json", "template-react-node/package.json"],
+    requiredEntries: ["dist/cli.js", "template/package.json", "template-react-node/src/views/App.tsx"],
   },
 ];
 
@@ -64,18 +64,11 @@ async function createFixture() {
       await writeFile(join(staging, file), text);
     }
     if (item.name === "@younics/create-sunder-package") {
-      for (const template of ["template", "template-react-node"]) {
-        const templateDirectory = join(staging, template);
-        await mkdir(templateDirectory, { recursive: true });
-        await writeFile(join(templateDirectory, "package.json"), `${JSON.stringify({
-          engines: { node: NODE_ENGINE },
-          dependencies: { "@younics/sunder-sdk": RANGE },
-          devDependencies: {
-            "@younics/sunder-package-tool": RANGE,
-            ...(template === "template-react-node" ? { vite: `^${VITE}` } : {}),
-          },
-        })}\n`);
-      }
+      await writeFile(join(staging, "template/package.json"), `${JSON.stringify({
+        engines: { node: NODE_ENGINE },
+        dependencies: { "@younics/sunder-sdk": RANGE },
+        devDependencies: { "@younics/sunder-package-tool": RANGE },
+      })}\n`);
     }
     const archive = join(artifacts, item.archive);
     writeArchive(archive, staging, expectedEntries(item));

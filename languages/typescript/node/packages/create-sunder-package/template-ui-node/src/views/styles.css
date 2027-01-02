@@ -9,7 +9,7 @@ body { margin: 0; }
 * { box-sizing: border-box; }
 
 .shell {
-  color-scheme: light dark;
+  color-scheme: inherit;
   --accent: light-dark(#986013, #e7b765);
   --muted: light-dark(#4b504d, #b9bcbe);
   --line: light-dark(#cfd1cf, #343535);
