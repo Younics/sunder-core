@@ -4,8 +4,8 @@ namespace Sunder.Package.Build.Tasks;
 
 public sealed class ValidateSunderDevOutputPathTask : Microsoft.Build.Utilities.Task
 {
-    public const string GeneratedDirectoryName = "sunder-dev";
-    public const string MarkerFileName = ".sunder-generated-output";
+    public const string GeneratedDirectoryName = GeneratedOutputTransaction.DevelopmentDirectory;
+    public const string MarkerFileName = GeneratedOutputTransaction.DevelopmentMarker;
 
     [Required]
     public string DevOutputPath { get; set; } = string.Empty;

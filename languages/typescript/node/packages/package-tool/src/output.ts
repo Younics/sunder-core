@@ -244,9 +244,12 @@ export async function commitStagedOutputs(outputs: readonly StagedOutput[]): Pro
     outputs: transactionOutputs,
   };
   const journalStagingPath = `${journalPath}.write-${randomUUID()}`;
+  let journalCreated = false;
   try {
+    if (await tryLstat(journalPath) !== undefined) throw new Error("An output transaction still requires recovery.");
     await writeDurableFile(journalStagingPath, `${JSON.stringify(transaction, null, 2)}\n`);
     await rename(journalStagingPath, journalPath);
+    journalCreated = true;
     for (const output of transactionOutputs) {
       if (output.existed) await retryDeniedRename(() => rename(output.finalPath, output.backupPath));
     }
@@ -257,7 +260,7 @@ export async function commitStagedOutputs(outputs: readonly StagedOutput[]): Pro
     await rm(journalStagingPath, { force: true }).catch(() => undefined);
     const rollbackErrors: unknown[] = [];
     try {
-      if (await tryLstat(journalPath) !== undefined) {
+      if (journalCreated && await tryLstat(journalPath) !== undefined) {
         const installedToken = await readTextIfPresent(installedPath);
         if (installedToken?.trim() !== token) {
           await rollbackTransaction(transaction, journalPath, installedPath);
@@ -274,6 +277,9 @@ export async function commitStagedOutputs(outputs: readonly StagedOutput[]): Pro
 }
 
 export async function cleanupStagedOutputs(outputs: readonly StagedOutput[]): Promise<void> {
+  // An incomplete rollback still needs its stages as evidence of which
+  // renames succeeded. Leave the entire set to journal recovery.
+  if (outputs.length && await tryLstat(transactionPath(outputs[0]!.finalPath)) !== undefined) return;
   await Promise.all(outputs.map(async (output) => {
     try {
       if (isMarkerSidecarPath(resolve(output.finalPath))) {
@@ -853,7 +859,10 @@ function cleanupProcessMarkerAtExit(registration: ProcessMarkerRegistration): vo
 async function recoverOutputTransactions(protectedPaths: readonly string[]): Promise<void> {
   for (const coordinatorPath of protectedPaths) {
     const journalPath = transactionPath(coordinatorPath);
-    if (await tryLstat(journalPath) === undefined) continue;
+    const journal = await tryLstat(journalPath);
+    if (journal === undefined) continue;
+    if (!journal.isFile() || journal.isSymbolicLink() || journal.size > 1024 * 1024)
+      throw new Error(`Invalid generated output transaction journal '${journalPath}'.`);
     const transaction = await readTransaction(journalPath, protectedPaths);
     const installedPath = `${journalPath}${INSTALLED_SUFFIX}`;
     const installedToken = await readTextIfPresent(installedPath);
@@ -865,17 +874,33 @@ async function recoverOutputTransactions(protectedPaths: readonly string[]): Pro
   }
 }
 
+// Node stages use UUIDs with hyphens; .NET stages use 32 hexadecimal digits.
+// A filename prefix alone never establishes ownership of a sibling.
+function temporary(path: string, prefix: string): boolean {
+  if (!path.startsWith(prefix)) return false;
+  const token = path.slice(prefix.length);
+  return UUID_PATTERN.test(token) || /^[0-9a-f]{32}$/iu.test(token);
+}
+
+function staged(path: string, output: string): boolean {
+  return temporary(path, `${output}.stage-`)
+    || output.endsWith(GENERATED_OUTPUT_MARKER_SUFFIX) && path.endsWith(GENERATED_OUTPUT_MARKER_SUFFIX)
+      && temporary(path.slice(0, -GENERATED_OUTPUT_MARKER_SUFFIX.length), `${output.slice(0, -GENERATED_OUTPUT_MARKER_SUFFIX.length)}.stage-`);
+}
+
 async function readTransaction(path: string, protectedPaths: readonly string[]): Promise<OutputTransaction> {
   let value: Partial<OutputTransaction>;
   try {
-    value = JSON.parse(await readFile(path, "utf8")) as Partial<OutputTransaction>;
+    const { parseContractWireJson } = await import("./rpc-contract-lock.js");
+    value = parseContractWireJson(await readFile(path), 1024 * 1024) as Partial<OutputTransaction>;
   } catch (error) {
     throw new Error(`Generated output transaction journal '${path}' is unreadable; refusing unsafe recovery.`, { cause: error });
   }
-  if (value.schemaVersion !== 1
+  if (!value || value.schemaVersion !== 1 || Object.keys(value).length !== 4
     || typeof value.token !== "string"
     || !UUID_PATTERN.test(value.token)
     || typeof value.coordinatorPath !== "string"
+    || resolve(value.coordinatorPath) !== value.coordinatorPath
     || transactionPath(resolve(value.coordinatorPath)) !== path
     || !Array.isArray(value.outputs)
     || value.outputs.length === 0) {
@@ -887,25 +912,23 @@ async function readTransaction(path: string, protectedPaths: readonly string[]):
     resolve(`${item}${AGGREGATE_GENERATED_OUTPUT_MARKER_SUFFIX}`),
     ...(basename(resolve(item)) === "sunder-dev" ? [resolve(`${item}${DEVELOPMENT_IMPORTS_SUFFIX}`)] : []),
   ]));
+  const seen = new Set<string>();
   for (const raw of value.outputs) {
     const output = raw as Partial<TransactionOutput>;
-    const finalPath = typeof output.finalPath === "string" ? resolve(output.finalPath) : "";
-    const validStagedPath = typeof output.stagedPath === "string" && (
-      output.stagedPath.startsWith(`${finalPath}.stage-`)
-      || finalPath.endsWith(GENERATED_OUTPUT_MARKER_SUFFIX)
-      && output.stagedPath.startsWith(`${finalPath.slice(0, -GENERATED_OUTPUT_MARKER_SUFFIX.length)}.stage-`)
-      && output.stagedPath.endsWith(GENERATED_OUTPUT_MARKER_SUFFIX)
-    );
-    if (typeof output.finalPath !== "string"
+    const finalPath = typeof output?.finalPath === "string" ? resolve(output.finalPath) : "";
+    if (typeof output?.finalPath !== "string"
+      || output.finalPath !== finalPath || Object.keys(output).length !== 4
       || typeof output.stagedPath !== "string"
       || typeof output.backupPath !== "string"
       || typeof output.existed !== "boolean"
       || !allowed.has(finalPath)
+      || seen.has(finalPath) || seen.size === 0 && finalPath !== resolve(value.coordinatorPath)
       || resolve(output.stagedPath) !== output.stagedPath
-      || !validStagedPath
-      || resolve(output.backupPath) !== `${finalPath}.backup-${value.token}`) {
+      || !staged(output.stagedPath, finalPath)
+      || output.backupPath !== `${finalPath}.backup-${value.token}`) {
       throw new Error(`Generated output transaction journal '${path}' contains unsafe paths; refusing recovery.`);
     }
+    seen.add(finalPath);
     if (isMarkerSidecarPath(finalPath)) {
       await assertOptionalRegularFile(finalPath, "generated output marker");
       await assertOptionalRegularFile(output.stagedPath, "staged generated output marker");
@@ -920,18 +943,24 @@ async function rollbackTransaction(
   journalPath: string,
   installedPath: string,
 ): Promise<void> {
-  for (const output of [...transaction.outputs].reverse()) {
+  // Keep uninstalled stages until the journal is retired. A second recovery
+  // must still be able to identify a move that never happened.
+  for (const output of transaction.outputs) {
     const backupExists = await tryLstat(output.backupPath) !== undefined;
     if (output.existed && backupExists) {
-      await deleteTransactionPath(output, output.finalPath);
+      if (await tryLstat(output.finalPath) !== undefined) {
+        if (await tryLstat(output.stagedPath) !== undefined)
+          throw new Error(`Output '${output.finalPath}' appeared during replacement; preserving both versions.`);
+        await rename(output.finalPath, output.stagedPath);
+      }
       await rename(output.backupPath, output.finalPath);
-    } else if (!output.existed) {
-      await deleteTransactionPath(output, output.finalPath);
+    } else if (!output.existed && await tryLstat(output.stagedPath) === undefined && await tryLstat(output.finalPath) !== undefined) {
+      await rename(output.finalPath, output.stagedPath);
     }
-    await deleteTransactionPath(output, output.stagedPath);
   }
   await rm(journalPath, { force: true });
   await rm(installedPath, { force: true }).catch(() => undefined);
+  for (const output of transaction.outputs) await deleteTransactionPath(output, output.stagedPath);
 }
 
 async function finalizeTransaction(
@@ -974,19 +1003,20 @@ async function cleanupOrphanedOutputArtifacts(keys: readonly string[]): Promise<
       throw error;
     }
     const name = basename(finalPath);
-    const stages = entries.filter((entry) => entry.name.startsWith(`${name}.stage-`)
-      || entry.name.startsWith(`${name}${TRANSACTION_SUFFIX}.write-`)
+    const stages = entries.filter((entry) => staged(entry.name, name)
+      || temporary(entry.name, `${name}${TRANSACTION_SUFFIX}.write-`)
       || entry.name === `${name}${TRANSACTION_SUFFIX}${INSTALLED_SUFFIX}`);
     for (const entry of stages) {
       const path = resolve(parent, entry.name);
-      if (isMarkerSidecarPath(path) || markerSidecar && entry.name.startsWith(`${name}.stage-`)) {
+      if (isMarkerSidecarPath(path) || markerSidecar || !entry.name.startsWith(`${name}.stage-`)) {
         await assertOptionalRegularFile(path, "orphaned staged generated output marker");
         await rm(path, { force: true });
       } else {
         await rm(path, { recursive: true, force: true });
       }
     }
-    const backups = entries.filter((entry) => entry.name.startsWith(`${name}.backup-`));
+    const prefix = `${name}.backup-`;
+    const backups = entries.filter((entry) => entry.name.startsWith(prefix) && UUID_PATTERN.test(entry.name.slice(prefix.length)));
     if (backups.length === 0) continue;
     const candidates = await Promise.all(backups.map(async (entry) => {
       const path = resolve(parent, entry.name);
@@ -1041,6 +1071,10 @@ function transactionPath(coordinatorPath: string): string {
 
 async function readTextIfPresent(path: string): Promise<string | undefined> {
   try {
+    const entry = await tryLstat(path);
+    if (!entry) return undefined;
+    if (!entry.isFile() || entry.isSymbolicLink() || entry.size > 128)
+      throw new Error(`Invalid output transaction completion marker '${path}'.`);
     return await readFile(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;

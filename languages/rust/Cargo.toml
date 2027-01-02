@@ -1,5 +1,5 @@
 [package]
-name = "younics-sunder-sdk"
+name = "sunder-sdk"
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.88"
@@ -20,7 +20,7 @@ ui = []
 base64 = { version = "0.23", optional = true }
 crossbeam-channel = { version = "0.5.15", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", features = ["raw_value"], optional = true }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"], optional = true }
 sha2 = { version = "0.11", optional = true }
 time = { version = "0.3.45", features = ["parsing"], optional = true }
 

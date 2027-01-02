@@ -46,6 +46,7 @@ public sealed class EmitSunderDevOutputTask : Microsoft.Build.Utilities.Task
 
     public override bool Execute()
     {
+        string? outputPath = null;
         string? stagingPath = null;
         string? stagingMarkerPath = null;
         string? stagingImportsPath = null;
@@ -57,7 +58,7 @@ public sealed class EmitSunderDevOutputTask : Microsoft.Build.Utilities.Task
                 return false;
             }
 
-            var outputPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(DevPackagePath));
+            outputPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(DevPackagePath));
             var markerPath = ValidateSunderDevOutputPathTask.GetOwnershipMarkerPath(outputPath);
             var discoveryKey = GeneratedOutputLock.TargetLeafDiscoveryKey(DiscoveryRoot, outputPath);
             using var outputLock = GeneratedOutputLock.Acquire([discoveryKey], [outputPath]);
@@ -292,9 +293,7 @@ public sealed class EmitSunderDevOutputTask : Microsoft.Build.Utilities.Task
         }
         finally
         {
-            TryDeleteDirectory(stagingPath);
-            TryDeleteFile(stagingMarkerPath);
-            TryDeleteFile(stagingImportsPath);
+            GeneratedOutputTransaction.DiscardStages(outputPath, stagingPath, stagingMarkerPath, stagingImportsPath);
         }
     }
 
@@ -366,28 +365,4 @@ public sealed class EmitSunderDevOutputTask : Microsoft.Build.Utilities.Task
 
     private static StringComparison PathComparison
         => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-    private static void TryDeleteDirectory(string? path)
-    {
-        try
-        {
-            if (path is not null && Directory.Exists(path)) Directory.Delete(path, recursive: true);
-        }
-        catch
-        {
-            // Preserve the primary emit result or failure.
-        }
-    }
-
-    private static void TryDeleteFile(string? path)
-    {
-        try
-        {
-            if (path is not null && File.Exists(path)) File.Delete(path);
-        }
-        catch
-        {
-            // Preserve the primary emit result or failure.
-        }
-    }
 }

@@ -241,24 +241,77 @@ fn payload(root: &Value) -> Option<&Value> {
         .or_else(|| root["error"].get("details"))
 }
 
-fn payload_bytes(bytes: &[u8], root: &Value) -> Result<usize> {
+fn raw_payload<'a>(bytes: &'a [u8], root: &Value) -> Result<&'a str> {
     // Measure the exact encoded representation, including escapes and internal
     // whitespace. Only re-scan the envelope; never clone the RPC value.
     fn raw_fields(bytes: &[u8]) -> Result<BTreeMap<String, &RawValue>> {
         serde_json::from_slice(bytes).map_err(|_| Error::protocol())
     }
     if payload(root).is_none() {
-        return Ok(0);
+        return Ok("");
     }
     let values = raw_fields(bytes)?;
     if let Some(raw) = values.get("request").or_else(|| values.get("value")) {
-        return Ok(raw.get().len());
+        return Ok(raw.get());
     }
     let error = values.get("error").ok_or_else(Error::protocol)?;
     raw_fields(error.get().as_bytes())?
         .get("details")
-        .map(|raw| raw.get().len())
+        .map(|raw| raw.get())
         .ok_or_else(Error::protocol)
+}
+
+// RPC integers are mathematical integers. A binary64 conversion alone would
+// also accept 1.00000000000000001 and 1e-500. Inspect the validated JSON token
+// before making an integer available through Value::as_i64 and the C ABI.
+fn exact_integer(raw: &str) -> Option<i64> {
+    let unsigned = raw.strip_prefix('-').unwrap_or(raw);
+    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
+    let fraction = mantissa.split_once('.').map_or(0, |(_, f)| f.len());
+    let significant = mantissa.trim_end_matches(['0', '.']);
+    let trailing = mantissa[significant.len()..]
+        .bytes()
+        .filter(|&b| b == b'0')
+        .count();
+    let mut magnitude = 0i64;
+    for digit in significant.bytes().filter(|&b| b != b'.') {
+        magnitude = magnitude * 10 + i64::from(digit - b'0');
+        if magnitude > MAX_INTEGER as i64 {
+            return None;
+        }
+    }
+    if magnitude == 0 {
+        return Some(0);
+    }
+    let power = exponent
+        .parse::<i64>()
+        .ok()?
+        .checked_add(trailing as i64 - fraction as i64)?;
+    if !(0..=15).contains(&power) {
+        return None;
+    }
+    let value = magnitude.checked_mul(10i64.pow(power as u32))?;
+    (value <= MAX_INTEGER as i64).then_some(if raw.starts_with('-') { -value } else { value })
+}
+
+fn request_integers(frame: &mut Value, raw: &str) -> Result<()> {
+    // Generated methods take a record of scalars. Keep the stricter lexical
+    // rules for protocol counters, generations and other envelope fields.
+    if frame["type"] == "host.invoke"
+        && let Some(fields) = frame.get_mut("request").and_then(Value::as_object_mut)
+        && fields.values().any(Value::is_f64)
+    {
+        let tokens: BTreeMap<String, &RawValue> =
+            serde_json::from_str(raw).map_err(|_| Error::protocol())?;
+        for (key, field) in fields {
+            if field.is_f64()
+                && let Some(n) = exact_integer(tokens[key].get())
+            {
+                *field = n.into();
+            }
+        }
+    }
+    Ok(())
 }
 
 fn bounds(
@@ -295,8 +348,9 @@ fn bounds(
     Ok(())
 }
 
-fn validate(bytes: &[u8], root: &Value, limits: Limits, outgoing: bool) -> Result<usize> {
-    let size = payload_bytes(bytes, root)?;
+fn validate<'a>(bytes: &'a [u8], root: &Value, limits: Limits, outgoing: bool) -> Result<&'a str> {
+    let raw = raw_payload(bytes, root)?;
+    let size = raw.len();
     if size > limits.rpc_value_bytes || bytes.len() - size > RESERVE {
         return Err(Error::limit());
     }
@@ -310,7 +364,7 @@ fn validate(bytes: &[u8], root: &Value, limits: Limits, outgoing: bool) -> Resul
             outgoing,
         )?;
     }
-    Ok(size)
+    Ok(raw)
 }
 
 pub(super) struct Message {
@@ -354,17 +408,18 @@ pub(super) fn read_bounded(
     input
         .read_exact(&mut bytes)
         .map_err(|_| Error::protocol())?;
-    let value = parse(
+    let mut value = parse(
         &bytes,
         depth,
         limits.value_nodes + RESERVE,
         limits.object_members.max(RESERVE),
     )?;
     check(value.is_object())?;
-    let payload_size = validate(&bytes, &value, limits, false).map_err(|_| Error::protocol())?;
+    let raw = validate(&bytes, &value, limits, false).map_err(|_| Error::protocol())?;
+    request_integers(&mut value, raw)?;
     Ok(Message {
         value,
-        payload_size,
+        payload_size: raw.len(),
     })
 }
 

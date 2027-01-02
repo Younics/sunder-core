@@ -75,16 +75,16 @@ class Worker(unittest.TestCase):
         (self.content / "input.bin").write_bytes(b"content")
         self.peer = None
 
-    def start(self, flags=FLAGS, profile=STANDARD):
+    def start(self, flags=FLAGS, profile=STANDARD, *, executable=None, package=PACKAGE, providers=None):
         self.assertIsNone(self.peer)
         env = dict(SUNDER_WORKER_PROTOCOL=CORPUS["protocol"]["identity"],
-                   SUNDER_PACKAGE_ID=PACKAGE["packageId"], SUNDER_PACKAGE_VERSION=PACKAGE["packageVersion"],
+                   SUNDER_PACKAGE_ID=package["packageId"], SUNDER_PACKAGE_VERSION=package["packageVersion"],
                    SUNDER_ACTIVATION_ID=ACTIVATION, SUNDER_SESSION_ID="test-session",
                    SUNDER_PACKAGE_CONTENT_ROOT=str(self.content), SUNDER_WORKER_TEMP_ROOT=str(self.tmp),
                    TEMP=str(self.tmp), TMP=str(self.tmp), TMPDIR=str(self.tmp), **flags)
         if os.name == "nt":
             env.update(SystemRoot=os.environ["SystemRoot"], WINDIR=os.environ["SystemRoot"])
-        peer = subprocess.Popen([EXECUTABLE], env=env, cwd=self.content, stdin=subprocess.PIPE,
+        peer = subprocess.Popen([executable or EXECUTABLE], env=env, cwd=self.content, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True)
         self.peer = peer
         self.addCleanup(self.close, peer)
@@ -92,10 +92,11 @@ class Worker(unittest.TestCase):
         timer.start()
         self.addCleanup(timer.join)
         self.addCleanup(timer.cancel)
-        self.ident = dict(**PACKAGE, protocol=env["SUNDER_WORKER_PROTOCOL"], protocolVersion=CORPUS["protocol"]["version"],
+        self.ident = dict(**package, protocol=env["SUNDER_WORKER_PROTOCOL"], protocolVersion=CORPUS["protocol"]["version"],
                           sessionId=env["SUNDER_SESSION_ID"], activationId=ACTIVATION,
                           resourceProfileHash=digest(compact(profile)), challenge=LIFE["challenge"])
-        self.hello = dict(type="host.hello", **self.ident, providers=[PROVIDER], resourceProfile=profile)
+        self.hello = dict(type="host.hello", **self.ident,
+                          providers=[PROVIDER] if providers is None else providers, resourceProfile=profile)
         self.ids = set()
 
     @staticmethod

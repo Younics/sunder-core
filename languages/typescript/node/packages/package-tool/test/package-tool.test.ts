@@ -2239,8 +2239,10 @@ test("Node recovery rolls back an interrupted C# aggregate transaction", async (
   const markerBackupPath = `${markerPath}.backup-${token}`;
   const importsBackupPath = `${importsPath}.backup-${token}`;
   const journalPath = `${outputPath}.sunder-output-transaction.json`;
+  const neighbors = [`${outputPath}.stage-notes`, `${outputPath}.backup-source`, `${journalPath}.write-mine`];
   try {
     await mkdir(outputPath, { recursive: true });
+    for (const neighbor of neighbors) await writeFile(neighbor, "keep");
     await writeFile(resolve(outputPath, "generation.txt"), "old\n", "utf8");
     await writeFile(markerPath, "old marker\n", "utf8");
     await writeFile(importsPath, "old local selection\n", "utf8");
@@ -2264,12 +2266,27 @@ test("Node recovery rolls back an interrupted C# aggregate transaction", async (
     await rename(stagedOutputPath, outputPath);
     await rename(stagedImportsPath, importsPath);
 
+    const good = await readFile(journalPath, "utf8");
+    for (const invalid of [
+      good.replace('"existed": true', '"existed": false, "existed": true'),
+      good.replace('"existed": true', '"existed": true, "unknown": true'),
+      good.replace(".stage-", ".stage-not-a-token-"),
+    ]) {
+      await writeFile(journalPath, invalid);
+      await assert.rejects(() => withOutputLocks([outputPath], async () => undefined), /transaction journal/u);
+      assert.equal(await readFile(resolve(outputPath, "generation.txt"), "utf8"), "new\n");
+      assert.equal(await readFile(resolve(outputBackupPath, "generation.txt"), "utf8"), "old\n");
+    }
+    await writeFile(journalPath, good);
+    await writeFile(`${journalPath}.installed`, token.slice(0, 8));
     await withOutputLocks([outputPath], async () => undefined);
 
     assert.equal(await readFile(resolve(outputPath, "generation.txt"), "utf8"), "old\n");
     assert.equal(await readFile(markerPath, "utf8"), "old marker\n");
     assert.equal(await readFile(importsPath, "utf8"), "old local selection\n");
+    for (const neighbor of neighbors) assert.equal(await readFile(neighbor, "utf8"), "keep");
     assert.equal(await exists(journalPath), false);
+    assert.equal(await exists(`${journalPath}.installed`), false);
     assert.equal(await exists(stagedMarkerPath), false);
   } finally {
     await rm(root, { recursive: true, force: true });

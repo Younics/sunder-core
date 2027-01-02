@@ -119,7 +119,7 @@ These are the public NuGet packages intended for package authors:
 
 For Node worker Runtime and web App authoring, use [`@younics/sunder-sdk`](https://www.npmjs.com/package/@younics/sunder-sdk), [`@younics/sunder-package-tool`](https://www.npmjs.com/package/@younics/sunder-package-tool), and [`@younics/create-sunder-package`](https://www.npmjs.com/package/@younics/create-sunder-package). The TypeScript SDK is a deliberate RPC/worker/browser subset, not a port of every managed `Sunder.Sdk` capability.
 
-The [Rust crate](languages/rust/README.md) and [C17 and C++20 CMake package](languages/cpp/README.md) share a Worker V2 transport. Build the view separately for WebAssembly. These SDKs are in source ahead of their first release. See [native SDK checks](scripts/test/native/README.md) for local builds and staged consumer tests.
+The [Rust crate `sunder-sdk`](languages/rust/README.md) and [C17 and C++20 CMake package](languages/cpp/README.md) share a Worker V2 transport. The standalone [`sunder-native` tool](docs/native-packages.md) creates, tests and packages a native Worker and an optional Wasm view. Authors can choose each role's language independently, with no Node or .NET installation. These tools are in source ahead of their first release. See [native SDK checks](scripts/test/native/README.md) for local builds and staged consumer tests.
 
 ## Build From Source
 

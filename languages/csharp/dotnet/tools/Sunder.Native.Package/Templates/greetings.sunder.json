@@ -1,0 +1,10 @@
+{
+  "service": "greetings",
+  "methods": {
+    "greet": {
+      "idempotency": "idempotent",
+      "request": { "name": { "type": "string", "minLength": 1, "maxLength": 256 } },
+      "result": { "type": "string", "minLength": 1, "maxLength": 1024 }
+    }
+  }
+}

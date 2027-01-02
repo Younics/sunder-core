@@ -13,7 +13,7 @@ namespace Sunder.Package.Build.Tasks;
 /// <summary>Aggregates validated target leaves into one canonical package tree.</summary>
 public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utilities.Task, ICancelableTask
 {
-    public const string MarkerFileSuffix = ".sunder-aggregate-generated-output";
+    public const string MarkerFileSuffix = GeneratedOutputTransaction.AggregateMarker;
     private readonly CancellationTokenSource _cancellation = new();
 
     public AggregateSunderPackageTask() => CancellationToken = _cancellation.Token;
@@ -77,6 +77,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
 
     public override bool Execute()
     {
+        string? output = null;
         string? temporaryPath = null;
         string? temporaryMarkerPath = null;
         string? temporaryImportsPath = null;
@@ -95,7 +96,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
                     ProjectDirectory,
                     TargetDirectory,
                     ValidateSunderDevOutputPathTask.GeneratedDirectoryName,
-                    out var output,
+                    out output,
                     out var pathError))
             {
                 Log.LogError($"Aggregate output '{OutputPath}' is unsafe. {pathError}");
@@ -330,9 +331,7 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
         finally
         {
             TryDeleteDirectory(browserBuild);
-            TryDeleteDirectory(temporaryPath);
-            TryDeleteFile(temporaryMarkerPath);
-            TryDeleteFile(temporaryImportsPath);
+            GeneratedOutputTransaction.DiscardStages(output, temporaryPath, temporaryMarkerPath, temporaryImportsPath);
         }
     }
 
@@ -965,18 +964,6 @@ public sealed partial class AggregateSunderPackageTask : Microsoft.Build.Utiliti
             {
                 Directory.Delete(path, recursive: true);
             }
-        }
-        catch
-        {
-            // Preserve the primary aggregation result or failure.
-        }
-    }
-
-    private static void TryDeleteFile(string? path)
-    {
-        try
-        {
-            if (path is not null && File.Exists(path)) File.Delete(path);
         }
         catch
         {

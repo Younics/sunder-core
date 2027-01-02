@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>sunder-native</AssemblyName>
+    <RootNamespace>Sunder.Native.Package</RootNamespace>
+    <Version>1.0.0</Version>
+    <NativeRustSdkVersion>1.0.0</NativeRustSdkVersion>
+    <NativeCMakeSdkVersion>1.0.0</NativeCMakeSdkVersion>
+    <RuntimeFrameworkVersion>$(SunderHostRuntimeFrameworkVersion)</RuntimeFrameworkVersion>
+    <BuildTasks>../../packages/Sunder.Package.Build/Tasks</BuildTasks>
+    <WebTemplate>../../../../typescript/node/packages/create-sunder-package/template-ui-node</WebTemplate>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../libraries/Sunder.Package.Format/Sunder.Package.Format.csproj" />
+    <AssemblyMetadata Include="RustSdk" Value="$(NativeRustSdkVersion)" />
+    <AssemblyMetadata Include="CMakeSdk" Value="$(NativeCMakeSdkVersion)" />
+    <!-- Share the packer's checks without distributing MSBuild or Roslyn. -->
+    <Compile Include="$(BuildTasks)/PackageContentIndexer.cs;$(BuildTasks)/GeneratedOutputPathSafety.cs;$(BuildTasks)/SunderRpcDescriptorFileReader.cs;$(BuildTasks)/SunderBuildReadSnapshot.cs"
+             Link="Build/%(Filename)%(Extension)" />
+    <Compile Include="../../shared/WorkerFrameProtocol.cs" Link="Build/WorkerFrameProtocol.cs" />
+    <Compile Include="$(BuildTasks)/GeneratedOutputTransaction.cs" Link="Build/GeneratedOutputTransaction.cs" />
+    <EmbeddedResource Include="Templates/*" LogicalName="starter/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(WebTemplate)/assets/icon.png" LogicalName="starter/icon.png" />
+    <EmbeddedResource Include="$(NativeUiBundle)/view.mjs;$(NativeUiBundle)/view.css" Condition="'$(NativeUiBundle)' != ''"
+                      LogicalName="browser/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../../cpp/include/sunder_ui.h;../../../../cpp/include/sunder_ui.hpp"
+                      LogicalName="include/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Only maintainers build the shared browser adapter. Package authors
+       receive all assets inside the standalone executable. -->
+  <Target Name="CheckNativeUiBundle" BeforeTargets="PrepareForPublish">
+    <Error Condition="'$(NativeUiBundle)' == '' or !Exists('$(NativeUiBundle)/view.mjs') or !Exists('$(NativeUiBundle)/view.css')"
+           Text="Build the embedded native view adapter and set NativeUiBundle before publishing." />
+  </Target>
+</Project>

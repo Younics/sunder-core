@@ -20,6 +20,7 @@
     "module:package": "node packages/package-tool/dist/cli.js package --project fixtures/runtime-backed-worker"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "6.0.3",
     "@types/jsdom": "30.0.0",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",

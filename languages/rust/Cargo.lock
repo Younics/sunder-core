@@ -194,7 +194,19 @@ dependencies = [
 name = "sunder-c"
 version = "1.0.0"
 dependencies = [
- "younics-sunder-sdk",
+ "sunder-sdk",
+]
+
+[[package]]
+name = "sunder-sdk"
+version = "1.0.0"
+dependencies = [
+ "base64",
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
 ]
 
 [[package]]
@@ -254,19 +266,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "worker-conformance"
 version = "0.0.0"
 dependencies = [
- "younics-sunder-sdk",
-]
-
-[[package]]
-name = "younics-sunder-sdk"
-version = "1.0.0"
-dependencies = [
- "base64",
- "crossbeam-channel",
- "serde",
- "serde_json",
- "sha2",
- "time",
+ "sunder-sdk",
 ]
 
 [[package]]

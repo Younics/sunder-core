@@ -43,5 +43,45 @@ python -B scripts/test/native/crate_consumer.py --archive "$CRATE" --sha256 "$CR
 python -B scripts/test/native/cmake_consumer.py --archive "$ZIP" --sha256 "$ZIP_SHA256"
 ```
 
-These are SDK and process checks. A starter still needs separate native Host
-qualification on each advertised platform and a Browser test of its Wasm view.
+## Standalone generator
+
+Maintainers build the shared JavaScript adapter once with the locked Node
+workspace. The [author workflow](../../../docs/native-packages.md) uses the
+completed, self-contained tool. The following commands show a local build;
+use an empty directory outside the checkout for `OUT`.
+
+```sh
+npm ci --prefix languages/typescript/node
+node languages/typescript/node/native/build.mjs "$OUT/ui"
+project=languages/csharp/dotnet/tools/Sunder.Native.Package/Sunder.Native.Package.csproj
+dotnet publish "$project" -c Release -r "$RID" --self-contained -o "$OUT/tool" \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true -p:NativeUiBundle="$OUT/ui" \
+  -p:NuGetLockFilePath="obj/packages.$RID.lock.json" -p:RestoreLockedMode=false
+```
+
+Use the tool path and SHA-256 from the producer. Keep the Rust dependency
+cache populated by `cargo fetch --locked`. Set up native compilers and
+Clang with Wasm support before invoking the consumer.
+
+```sh
+python -B scripts/test/native/tool_consumer.py --rid "$RID" --output "$OUT/starters" \
+  --tool "$TOOL" --tool-sha256 "$TOOL_SHA256" \
+  --crate "$CRATE" --crate-sha256 "$CRATE_SHA256" \
+  --sdk "$ZIP" --sdk-sha256 "$ZIP_SHA256"
+node scripts/test/native/panels.mjs "$OUT/starters" "$STARTERS_SHA256"
+```
+
+The Python consumer removes Node, npm, dotnet and MSBuild from the authoring
+path. C and C++ projects without Rust sources also run without Cargo or rustc.
+It checks matching, mixed and headless projects, actual Worker responses,
+numeric and Unicode bounds, clean builds in relocated directories, recovery
+and ownership. It emits `starters.json` and its SHA-256. Supply that digest as
+`STARTERS_SHA256` to the separate Wasm and bundled-panel checks.
+
+For each matching language, pass its exact archive from `starters/<language>/`
+and its recorded `projects.<language>.sha256` to the `native-template-host`
+scenario as `SUNDER_NATIVE_TEMPLATE_ARCHIVE` and
+`SUNDER_NATIVE_TEMPLATE_ARCHIVE_SHA256`. Keep the three result directories
+separate. Host execution must run on the advertised platform. The panel
+checks above use a simulated DOM; interactive Browser qualification is separate.

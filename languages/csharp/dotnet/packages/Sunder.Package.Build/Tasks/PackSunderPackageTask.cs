@@ -92,6 +92,7 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task, ICan
 
     public override bool Execute()
     {
+        string? packageOutputPath = null;
         string? stagedPackagePath = null;
         try
         {
@@ -99,7 +100,7 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task, ICan
             if (!GeneratedOutputPathSafety.TryValidateArchive(
                     PackageOutputPath,
                     ProjectDirectory,
-                    out var packageOutputPath,
+                    out packageOutputPath,
                     out var pathError))
             {
                 Log.LogError($"Sunder package output path '{PackageOutputPath}' is unsafe. {pathError}");
@@ -237,7 +238,7 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task, ICan
         }
         finally
         {
-            if (stagedPackagePath is not null) TryDeleteFile(stagedPackagePath);
+            GeneratedOutputTransaction.DiscardStages(packageOutputPath, stagedPackagePath);
         }
     }
 
@@ -495,21 +496,6 @@ public sealed class PackSunderPackageTask : Microsoft.Build.Utilities.Task, ICan
         catch
         {
             // Best effort cleanup for temporary package staging.
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup for a package archive that failed final validation.
         }
     }
 }

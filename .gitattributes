@@ -14,4 +14,5 @@ languages/csharp/dotnet/host/Sunder.Browser/Desktop/* text eol=lf
 # CMake distributions across operating systems.
 languages/rust/** text eol=lf
 languages/cpp/** text eol=lf
+languages/csharp/dotnet/tools/Sunder.Native.Package/Templates/** text eol=lf
 LICENSE text eol=lf
