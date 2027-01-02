@@ -190,8 +190,11 @@ def verify_macos(binary, *, distribution):
               and flags and "runtime" in flags[1].split(",")
               and (not distribution or re.search(r"^Timestamp=.+$", details, re.MULTILINE)),
               "Missing standalone tool identifier, hardened runtime or secure timestamp")
-    entitlements = subprocess.check_output(["codesign", "--display", "--entitlements", "-", binary])
-    c.require(plistlib.loads(entitlements) == {"com.apple.security.cs.allow-jit": True},
+    # Recent codesign versions default to a human-readable entitlement dump.
+    xml = subprocess.check_output(["codesign", "--display", "--entitlements", "-", "--xml", binary])
+    entitlements = plistlib.loads(xml, fmt=plistlib.FMT_XML)
+    c.require(isinstance(entitlements, dict) and len(entitlements) == 1
+              and entitlements.get("com.apple.security.cs.allow-jit") is True,
               "Unexpected standalone tool entitlements")
 
 

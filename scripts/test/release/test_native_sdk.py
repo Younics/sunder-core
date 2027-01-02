@@ -89,8 +89,10 @@ class NativeSdkTests(unittest.TestCase):
             sdk.verify_macos("tool", distribution=False)
             sdk.verify_macos("tool", distribution=True)
             self.assertIn("anchor apple generic", verify.call_args.args[-2])
+            inspect.assert_called_with(["codesign", "--display", "--entitlements", "-", "--xml", "tool"])
             for details, permissions in ((ad_hoc, entitlements), (signed.replace("(runtime)", "(none)"), entitlements),
-                                         (signed.replace(identifier, ""), entitlements), (signed, extra)):
+                                         (signed.replace(identifier, ""), entitlements), (signed, extra),
+                                         (signed, plistlib.dumps({"com.apple.security.cs.allow-jit": 1}))):
                 inspect.side_effect = [details, permissions]
                 with self.assertRaises(ValueError):
                     sdk.verify_macos("tool", distribution=True)
