@@ -74,8 +74,8 @@ test("ui-node grants the same service method to script and Wasm views", async ()
       assert.equal(await read("src/views/styles.css"), styles);
       assert.equal(await exists(resolve(root, `src/views/main.${script === "ts" ? "js" : "ts"}`)), false);
       const pkg = JSON.parse(await read("package.json"));
-      assert.equal(pkg.dependencies["@younics/sunder-sdk"], "^1.5.0");
-      assert.equal(pkg.devDependencies["@younics/sunder-package-tool"], "^1.5.0");
+      assert.equal(pkg.dependencies["@younics/sunder-sdk"], "^1.6.0");
+      assert.equal(pkg.devDependencies["@younics/sunder-package-tool"], "^1.6.0");
       assert.equal(pkg.devDependencies["@fontsource-variable/inter"], "6.0.3");
       assert.equal(pkg.allowScripts[`esbuild@${pkg.devDependencies.esbuild}`], true);
       assert.ok(pkg.scripts.bundle.includes(`esbuild src/views/main.${script} `));

@@ -1,6 +1,6 @@
 {
   "name": "@younics/create-sunder-package",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Create a Sunder extension with Node services and a portable TypeScript, JavaScript, Rust, C or C++ view. Includes build scripts, tests and a React preset.",
   "keywords": ["sunder", "create", "scaffold", "typescript", "javascript", "rust", "c", "cpp", "webassembly", "react"],
   "license": "GPL-3.0-only",

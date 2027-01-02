@@ -1,7 +1,7 @@
 # Single-project .NET package authoring
 
 Author your services, business models, and optional Avalonia UI in one .NET project.
-Sunder's tooling builds the worker and App parts, generates their integration, and
+Sunder's tooling builds the Worker and portable UI, generates their integration, and
 produces development output or a distributable archive. The workflow uses standard
 .NET commands in your preferred editor.
 
@@ -9,12 +9,11 @@ produces development output or a distributable archive. The workflow uses standa
 
 Start with `dotnet new sunder-package` from `Sunder.Package.Templates`; see
 [Getting Started](GETTING-STARTED.md). The default scaffold already contains ordinary
-service source. Add `--withAvalonia` for the starter view/view model rather than
-creating another project or writing an App module.
+service source. Add `--withAvalonia` for the starter view and view model.
 
 A package owns one project, service implementations, optional views/view models and
-portable value/domain source. Sunder produces separate App and exact-RID Worker
-assemblies and composes one package. The author does not maintain role projects,
+portable value/domain source. Sunder combines one optional view bundle for
+Desktop and Browser with the Workers for the selected platforms. The author does not maintain role projects,
 generated interfaces, RPC handlers, default role entry points or duplicate dependency
 lists. Source folders are organizational and do not determine role ownership.
 
@@ -326,8 +325,8 @@ are qualified when a supported package actually uses them.
 
 ### Portable views for Desktop and Browser
 
-For one shared Avalonia view, use `Sunder.Package.Build` 1.6.0 with
-`SunderPackagePortable=true`. Declare per-view access and install the
+For one shared Avalonia view, use `Sunder.Package.Build` 1.7.0 and declare
+a `SunderUiView` for each view. Declare per-view access and install the
 `wasm-tools` workload. The [manifest V3 guide](../../specs/ui/v1/authoring.md#generate-the-ui-from-avalonia-views)
 describes the generated Wasm application and native Workers. The V2 options
 below apply only to packages that retain a native App target.
@@ -335,11 +334,12 @@ below apply only to packages that retain a native App target.
 ### Browser presentations (experimental)
 
 Use `Sunder.Package.Build` 1.5.0 or later with a compatible Host and Registry.
-For a package with generated Avalonia views, add this property to the authored
+For a package retaining a native App, set these properties in the authored
 project and install the `wasm-tools` workload for the selected .NET 11 SDK:
 
 ```xml
 <PropertyGroup>
+  <SunderPackagePortable>false</SunderPackagePortable>
   <SunderPackageBrowser>true</SunderPackageBrowser>
 </PropertyGroup>
 ```
@@ -394,7 +394,8 @@ Localized dependencies can include resource-only satellites under
 same selected App runtime assets as its parent and match the recorded hashes,
 assembly version, public key and culture. The frame loads these resources from
 the verified presentation, including when two cultures use the same filename.
-Put icons under `Assets/` and use `assets/` paths in view declarations. Only
+Keep `assets/` paths in view declarations. For existing `Assets/` source folders,
+set `SunderPackageAssetsDirectory` to `$(MSBuildProjectDirectory)/Assets`. Only
 referenced view icons are copied into the presentation.
 
 The companion can fetch and verify all files in a presentation before

@@ -3,6 +3,7 @@
 Create a Sunder extension with a C# service and an optional Desktop and Browser view, run it
 locally, and package it for installation. For TypeScript or JavaScript, start with
 the [Node/React initializer](../../languages/typescript/node/packages/create-sunder-package/README.md).
+For a standalone Rust, C or C++ Worker, see [sunder-native](../native-packages.md).
 
 ## Prerequisites
 

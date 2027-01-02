@@ -6,8 +6,8 @@ Node package tool use the [same test inputs](conformance/inputs.json) and
 of Worker language, runtime identifier and UI framework. The [portable
 package inspector](portable-package.md) binds the inventory to a manifest
 and content index. [Build a portable package](authoring.md) with
-`Sunder.Package.Build` 1.6.0 or the [Node package tool](../../../docs/package-development/NODE-TOOL-REFERENCE.md#portable-ui)
-1.5.0. A Host with manifest V3 support can [install a complete local
+`Sunder.Package.Build` 1.7.0, the [Node package tool](../../../docs/package-development/NODE-TOOL-REFERENCE.md#portable-ui)
+1.6.0 or [sunder-native](../../../docs/native-packages.md). A Host with manifest V3 support can [install a complete local
 archive](portable-package.md#local-installation-and-development), run a
 verified development copy or [acquire a release from a compatible
 Registry](portable-package.md#registry-distribution). Published Host 1.5.2

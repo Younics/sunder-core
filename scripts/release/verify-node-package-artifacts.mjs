@@ -161,10 +161,14 @@ export async function verifyNodePackageArtifacts({
       const template = readArchiveJson(archivePath, "package/template/package.json");
       assert(template.engines?.node === REQUIRED_NODE_ENGINE,
         `The shared template must require Node '${REQUIRED_NODE_ENGINE}'.`);
-      assert(template.dependencies?.["@younics/sunder-sdk"] === npmVersionRange,
-        `The shared template must depend on @younics/sunder-sdk '${npmVersionRange}'.`);
-      assert(typeof template.devDependencies?.["@younics/sunder-package-tool"] === "string",
-        "The shared template must declare its package-tool dependency independently.");
+      // The generated project can use newer APIs than the initializer itself.
+      const authored = JSON.parse(await readFile(new URL(
+        "../../languages/typescript/node/packages/create-sunder-package/template/package.json", import.meta.url), "utf8"));
+      for (const [section, dependency] of [["dependencies", "@younics/sunder-sdk"], ["devDependencies", "@younics/sunder-package-tool"]]) {
+        const range = authored[section]?.[dependency];
+        assert(typeof range === "string" && range.trim() !== "" && template[section]?.[dependency] === range,
+          `The shared template must depend on ${dependency} '${range}'.`);
+      }
     }
 
     const bytes = await readFile(archivePath);
