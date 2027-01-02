@@ -6,7 +6,7 @@ signing trust or synthetic production acceptance. See
 
 ## Package handoff
 
-`sdk_release.py` is the public-package pipeline owner. Authored `.csproj`/npm versions
+`sdk_release.py` owns NuGet and npm publication. Authored `.csproj`/npm versions
 and published histories determine selection; no operator supplies source SHAs,
 compatibility-base commits, approval references, receipt hashes or asset locators.
 The protected-main source, checkout and workflow SHA must agree. Each selected
@@ -30,6 +30,21 @@ inventories, changed tags/source and conflicting retries. Publication/finalizati
 never rebuilds, repacks or edits archives. Recovery preserves the original invocation
 and evidence bytes. Fully staged drafts can resume from the same source without
 building; incomplete staging needs the original tested Actions artifact.
+
+## Rust, CMake and standalone tool handoff
+
+`native_sdk_release.py` stages exactly the selected `.crate` or six RID ZIPs per
+stream. Each draft retains `native-sdk-plan.json`, `native-sdk-qualification.json`,
+`native-sdk.sigstore.json` and the four ordinary evidence files. One Sigstore
+statement binds the plan, qualification and **all** selected downloads to the
+original protected-main workflow and run. Individual streams retain only their
+own downloads. The plan and qualification identify unchanged dependencies, which
+are verified against public downloads before generator promotion.
+
+Use the original failed job for a partial upload. A complete stage can resume
+through `mode: release`, `scope: native-sdk` on `main`. The recovery path reads
+the original signed bytes without new signing, building or packing. See the
+[publication and recovery instructions](../../docs/SUNDER-CORE-RELEASES.md#rust-cmake-and-standalone-tool-publication).
 
 ## Artifact documentation
 

@@ -10,11 +10,18 @@ For hosted qualification, dispatch **Release** with `mode=validate` and
 `scope=native-sdk`. This read-only scope tests the minimum Rust version on Linux,
 checks the pinned compiler's public Rust declarations and the C and C++ headers
 against [the reviewed inventory](../../../eng/test-oracles/native-sdk.api.txt),
-and packages one crate and view adapter. The six platform jobs consume the
-same inputs. Each builds its own CMake distribution and package tool, generates
-nine projects and runs three separate Host tests. The collector checks the
+and packages one crate and view adapter. Six producers use those shared inputs
+to build the CMake SDK and package tool. Each native consumer verifies its
+producer's receipt, generates nine projects and runs three separate Host tests.
+The collector checks the
 platform, archive digest and installed content identity in every test report
 before retaining the 13 downloads. Validation never publishes them.
+
+During [protected publication](../../../docs/SUNDER-CORE-RELEASES.md#rust-cmake-and-standalone-tool-publication),
+the signing job handles the Windows and macOS executables as data. Separate
+consumers verify the exact signed ZIPs and executable signatures, then run the
+same checks without signing credentials. The collector rejects mismatched
+signature inventories, attempts and sources.
 
 To review an intentional API change, run `cargo doc --workspace --all-features
 --frozen --no-deps` from `languages/rust` using the compiler pinned in

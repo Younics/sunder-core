@@ -57,9 +57,14 @@ def install(archive, sha, vendor):
 
 def prepare(work, env, archive, sha):
     vendor = work / "vendor"
+    version = install(archive, sha, work)
+    extracted = work / archive.stem
+    # Vendor the dependencies the staged crate actually locked. A later
+    # generator release can have a different workspace lock.
     subprocess.run(["cargo", "vendor", "--locked", "--offline", "--respect-source-config", "--versioned-dirs",
-                    str(vendor)], cwd=ROOT / "languages/rust", env=env, check=True, timeout=180, stdout=subprocess.PIPE)
-    version = install(archive, sha, vendor)
+                    "--manifest-path", str(extracted / "Cargo.toml"), str(vendor)],
+                   cwd=ROOT / "languages/rust", env=env, check=True, timeout=180, stdout=subprocess.PIPE)
+    extracted.rename(vendor / archive.stem)
     home = work / "cargo"
     home.mkdir()
     (home / "config.toml").write_text(f"""[source.crates-io]

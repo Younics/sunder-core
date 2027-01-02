@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "windowsPublisherSubjectSha256": "ca142085227504f04e1ee53ae6f7b034c21a40cffd2b5abb91f40a959ef68191",
   "windowsSigningClient": {
     "packageId": "microsoft.artifactsigning.client",
     "version": "1.0.151",

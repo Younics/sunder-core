@@ -608,7 +608,7 @@ test("selected aggregates require exact consumers and RIDs without demanding uns
       await mkdir(path);
       await writeFile(resolve(path, "packaging.process.json"), JSON.stringify({ status: 0, signal: null, error: null, cleanupComplete: true }));
     }
-    process.env.SUNDER_CI_JOB_RESULTS = JSON.stringify(Object.fromEntries(["preflight", "components", "package-consumers", "platform", "native-consumers", "sdk-inputs", "sdk-platform"]
+    process.env.SUNDER_CI_JOB_RESULTS = JSON.stringify(Object.fromEntries(["preflight", "components", "package-consumers", "platform", "native-consumers", "sdk-inputs", "sdk-build", "sdk-platform"]
       .map(name => [name, { result: "success" }])));
     const result = summarizeResults(root, model, { aggregate: true, componentLayout: true });
     assert.equal(result.accepted, true, result.issues.join("\n"));

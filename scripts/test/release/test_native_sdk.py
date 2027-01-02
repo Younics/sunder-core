@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
 import native_sdk as sdk
+import native_sdk_release as publication
 from native_sdk import c, packages
 
 
@@ -93,6 +94,84 @@ class NativeSdkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 sdk.inputs(checksum)
 
+    def test_build_handoff_checks_every_input_before_signing_or_running_the_generator(self):
+        rid, checksum = "win-arm64", "9" * 64
+        root = self.root / "built"
+        root.mkdir()
+        names = [*sdk.NOTICES, sdk.executable(rid), self.cmake["archives"][rid]]
+        for name in names:
+            (root / name).write_bytes(name.encode())
+        with patch.object(sdk, "BUILT", root):
+            receipt = root / "build.json"
+            original = sdk.build_record(rid, checksum, "1")
+            c.write_new(receipt, original)
+            sha = sdk.digest(receipt)
+            self.assertEqual(original["files"], sdk.verify_build(rid, checksum, sha))
+            for name in names:
+                (root / name).write_bytes(b"substitution")
+                with self.assertRaisesRegex(ValueError, "changed native SDK"):
+                    sdk.verify_build(rid, checksum, sha)
+                (root / name).write_bytes(name.encode())
+            for key, value in (("GITHUB_RUN_ID", "22"), ("GITHUB_SHA", "2" * 40)):
+                with patch.dict(os.environ, {key: value}), self.assertRaisesRegex(ValueError, "Foreign"):
+                    sdk.verify_build(rid, checksum, sha)
+            for values in ((rid, "4" * 64, sha), (rid, checksum, "5" * 64), ("win-x64", checksum, sha)):
+                with self.assertRaises(ValueError):
+                    sdk.verify_build(*values)
+            receipt.unlink()
+            c.write_new(receipt, dict(original, attempt="3"))
+            with self.assertRaisesRegex(ValueError, "Foreign"):
+                sdk.verify_build(rid, checksum, sdk.digest(receipt))
+
+    def test_published_cmake_inputs_must_include_all_targets(self):
+        for name in ("view.css", "view.mjs", "crate-source.json", self.crate["archives"]["any"]):
+            (self.root / name).write_bytes(name.encode())
+        with patch.object(sdk, "SHARED", self.root):
+            for index, name in enumerate(self.cmake["archives"].values()):
+                (self.root / name).write_bytes(name.encode())
+                if index + 1 < len(packages.RIDS):
+                    with self.assertRaisesRegex(ValueError, "Incomplete"):
+                        sdk.shared_files()
+            self.assertEqual(10, len(sdk.shared_files()))
+
+    def test_signing_handoff_packages_only_the_independently_returned_digest(self):
+        rid, checksum = "win-arm64", "9" * 64
+        built = self.root / "built"
+        built.mkdir()
+        signed = self.root / "signed"
+        plan = dict(packages=[dict(row, selected=True) for row in packages.native_packages()])
+        binary = self.root / sdk.executable(rid)
+        for name in (*sdk.NOTICES, binary.name, self.cmake["archives"][rid]):
+            (built / name).write_bytes(b".NET fixture " + name.encode())
+        with patch.multiple(sdk, BUILT=built, SIGNED=signed, OUT=self.root), \
+                patch.object(publication, "load", return_value=plan), \
+                patch.object(sdk.ci, "run", side_effect=AssertionError("Execution in a signing job")), \
+                patch.object(sdk.metadata, "emit") as output, patch.dict(os.environ):
+            c.write_new(built / "build.json", sdk.build_record(rid, checksum, "1"))
+            os.environ["SDK_BUILD_SHA256"] = sdk.digest(built / "build.json")
+            sdk.sign(rid, checksum, pack=False)
+            original = output.call_args.args[0]["unsigned"]
+            self.assertEqual(sdk.digest(binary), original)
+            os.environ["SDK_SIGNED_EXECUTABLE_SHA256"] = original
+            for data in (binary.read_bytes(), b"unapproved replacement"):
+                binary.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "exact executable"):
+                    sdk.sign(rid, checksum, pack=True)
+            self.assertFalse(signed.exists())
+            binary.write_bytes(b"fixture signing output")
+            os.environ["SDK_SIGNED_EXECUTABLE_SHA256"] = sdk.digest(binary)
+            sdk.sign(rid, checksum, pack=True)
+            result = output.call_args.args[0]
+            archive = signed / self.tool["archives"][rid]
+            self.assertEqual(result, {rid: sdk.digest(archive), "checksum": sdk.digest(archive), "archive": archive.as_posix()})
+            installed = sdk.unpack_tool(archive, rid, result[rid], self.root / "extracted")
+            self.assertEqual(binary.read_bytes(), installed.read_bytes())
+            with self.assertRaisesRegex(ValueError, "signing authority"):
+                sdk.sign("linux-x64", checksum, pack=False)
+            plan["packages"][2]["selected"] = False
+            with self.assertRaisesRegex(ValueError, "signing authority"):
+                sdk.sign(rid, checksum, pack=False)
+
     def test_starters_bind_all_language_pairs_to_the_consumed_artifacts(self):
         hashes = dict(tool="a" * 64, sdk="b" * 64, crate="c" * 64)
         rows = {}
@@ -123,10 +202,15 @@ class NativeSdkTests(unittest.TestCase):
     def test_foreign_or_incomplete_platform_evidence_cannot_enter_aggregate(self):
         with patch.object(sdk, "inputs", return_value={}), self.assertRaisesRegex(ValueError, "six native SDK"):
             sdk.audit(self.root, "1" * 64, self.root / "selected.json")
+        with patch.object(sdk, "inputs", return_value={}), \
+                patch.dict(os.environ, SDK_SIGN_TOOL="true", SDK_SIGNATURES='{"win-x64":"only-one"}'), \
+                self.assertRaisesRegex(ValueError, "signing job outputs"):
+            sdk.audit(self.root, "1" * 64, self.root / "selected.json")
         record = dict(**sdk.source(), rid="linux-arm64", inputs="2" * 64, attempt="1", rust=sdk.RUST, host={},
-                      hashes=dict.fromkeys(("crate", "sdk", "tool", "distribution", "starters"), "3" * 64))
+                      signed=False, hashes=dict.fromkeys(("crate", "sdk", "tool", "distribution", "starters"), "3" * 64))
         path = self.root / "qualification.json"
-        for change in (dict(rid="win-arm64"), dict(attempt="3"), dict(source="4" * 40), dict(runId="2"), dict(inputs="5" * 64)):
+        for change in (dict(rid="win-arm64"), dict(attempt="3"), dict(source="4" * 40), dict(runId="2"),
+                       dict(inputs="5" * 64), dict(signed=True)):
             c.write_new(path, dict(record, **change))
             with self.assertRaisesRegex(ValueError, "source, runner or attempt"):
                 sdk.audit_platform(self.root, "linux-arm64", record["inputs"], {}, packages.native_packages())

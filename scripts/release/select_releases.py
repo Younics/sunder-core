@@ -9,6 +9,7 @@ import sys
 
 sys.dont_write_bytecode = True
 import native_release as native
+import native_sdk_release as authoring
 import package_metadata as packages
 import release_coordinates as c
 import sdk_release as sdk
@@ -165,7 +166,11 @@ def select(mode, scope):
     publish = event == "push" or event == "workflow_dispatch" and mode == "release"
     c.require(event in ("push", "workflow_dispatch", "pull_request", "merge_group"), "Unsupported selection event")
     current = packages.packages(ROOT)
+    distributions = packages.native_packages(ROOT)
     native_rows = []
+    sdk_versions = set()
+    sdk_release = None
+    sdk_recover = False
     recover = False
     base = None
     if publish:
@@ -175,30 +180,44 @@ def select(mode, scope):
             c.require(base != "0" * 40, "Automatic releases need an existing main baseline")
             rows, versions = changes_since(base, current)
             eligible = {row["name"] for row in rows if row["selected"]}
+            sdk_versions = authoring.increases(distributions, packages.native_packages(ROOT, source=base))
+        elif scope == "native-sdk":
+            # An initial Rust bootstrap or retained SDK recovery is a deliberate,
+            # isolated dispatch; it cannot start unrelated pending releases.
+            rows = [dict(row, selected=False, latest=None) for row in current]
+            eligible, versions = set(), {}
+            sdk_versions = set(packages.NATIVE_KINDS)
         else:
             # Explicit dispatch can resume retained drafts or retry an earlier bump.
             versions = {component: native.authored_version(component) for component in native.PROJECTS}
             eligible = None
-        releases = sdk.github_releases(sdk.store_for(current[0])) if versions or eligible is None or eligible else []
+        releases = sdk.github_releases(sdk.store_for(current[0])) if versions or eligible is None or eligible or sdk_versions else []
         if eligible is None or eligible:
             sdk_plan, recover = sdk.prepare(ROOT / "artifacts" / sdk.PLAN, releases=releases, eligible=eligible)
         else:
             sdk_plan = dict(schemaVersion=1, artifactSourceCommit=source, packages=rows)
             c.write_new(ROOT / "artifacts" / sdk.PLAN, sdk_plan)
         native_rows = [native.select(component, version, source, releases) for component, version in versions.items()]
+        sdk_release, sdk_recover = authoring.choose(distributions, source, sdk_versions, releases,
+                                                   explicit=event == "workflow_dispatch" and scope == "native-sdk")
+        if sdk_release:
+            c.write_new(ROOT / "artifacts" / authoring.PLAN, sdk_release)
         validation = requirements(sdk_plan["packages"], [row["component"] for row in native_rows if row["action"] == "build"],
-                                  recover=recover)
+                                  recover=recover, scopes=["native-sdk"] if sdk_release and not sdk_recover else None)
     else:
         if event in ("pull_request", "merge_group"):
             base = c.sha(payload["pull_request"]["base"]["sha"] if event == "pull_request" else payload["merge_group"]["base_sha"], 40)
             rows, components = changes_since(base, current)
+            sdk_versions = authoring.increases(distributions, packages.native_packages(ROOT, source=base))
             # Use the same threshold as a main push. A project can change
             # dependencies or build settings without increasing its version.
             changed = []
-            if components or any(row["selected"] for row in rows):
+            if components or sdk_versions or any(row["selected"] for row in rows):
                 paths = c.command("git", "diff", "--no-renames", "--name-only", "-z", base, source, "--", cwd=ROOT)
                 changed = [os.fsdecode(path) for path in paths.split(b"\0") if path]
             scopes = validation_scope(rows, changed)
+            if sdk_versions:
+                scopes.add("native-sdk")
             if "cli" in scopes:
                 components["cli"] = native.authored_version("cli")
             validation = requirements(rows, components, scopes=scopes, tooling=tooling_changed(changed))
@@ -213,6 +232,10 @@ def select(mode, scope):
     c.write_new(native.SELECTION, dict(schemaVersion=1, components=native_rows))
     c.write_new(VALIDATION, validation)
     result = outputs(validation, sdk_plan, recover, native_rows, publish)
+    sign_tool = bool(sdk_release and not sdk_recover and sdk.selected(sdk_release, "tool"))
+    result.update(sdk_publication=bool(sdk_release), sdk_recover=sdk_recover, sign_tool=sign_tool,
+                  signing_matrix={"include": [row for row in metadata.platforms(profile="app")["include"]
+                                              if sign_tool and row["rid"] in authoring.SIGNED]})
     result["compatibility_base"] = base or ""
     metadata.emit(result)
     lines = ["## Release selection" if publish else "## Validation selection", "", "| Output | Authored | Decision |", "|---|---|---|"]
@@ -221,11 +244,16 @@ def select(mode, scope):
         lines.append(f"| {report.escape(row['name'])} | {row['version']} | {decision} |")
     for row in native_rows:
         lines.append(f"| {row['component'].title()} | {row['version']} | {report.escape(row['reason'])} |")
+    for row in distributions:
+        selected = sdk_release and dict(row, selected=True) in sdk.selected(sdk_release)
+        decision = ("Recover retained artifacts" if sdk_recover else "Release") if selected else (
+            "Validate" if validation["nativeSdk"] else "Not selected")
+        lines.append(f"| {row['name']} | {row['version']} | {decision} |")
     lines += ["", "Required components: " + (", ".join(validation["components"]) or "none"),
               "Required consumer scenarios: " + (", ".join(validation["scenarios"]) or "none")]
     if result["native_sdk"]:
         lines.append("Native SDKs: test the Rust crate, relocated C/C++ SDK and standalone tool on every platform.")
-    if not result["work"] and not result["selected_count"] and not result["native_count"]:
+    if not result["work"] and not result["selected_count"] and not result["native_count"] and not sdk_release:
         lines += ["", "No new versions or selected checks. Finished after selection."]
     report.append(lines)
 
@@ -240,7 +268,11 @@ def summary():
         if outputs.get("work") == "true":
             required.update(("preflight", "validation"))
         if outputs.get("native_sdk") == "true":
-            required.update(("sdk-inputs", "sdk-platform"))
+            required.update(("sdk-inputs", "sdk-build", "sdk-platform"))
+        if outputs.get("sign_tool") == "true":
+            required.add("sign-sdk")
+        if outputs.get("sdk_publication") == "true":
+            required.add("publish-sdk")
         if int(outputs.get("selected_count", "0")) > 0:
             required.update(("stage", "finalize"))
             required.update("publish-" + kind for kind in ("npm", "nuget") if int(outputs.get(kind + "_count", "0")) > 0)

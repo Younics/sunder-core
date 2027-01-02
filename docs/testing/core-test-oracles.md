@@ -360,12 +360,21 @@ PR, source and test changes also select their owners; SDK changes exercise candi
 packages and generated templates. Path filters skip unrelated PRs and main pushes.
 
 The [native SDK checks](../../scripts/test/native/README.md) run for the
-`native-sdk`, `sdk` and `all` validation scopes. Each native runner tests
-three matching starters, three mixed-language starters and three headless
-Workers. For each matching starter, `native-template-host` requires an actual
-install, activation, recovery and retirement. The collector verifies the
-archive, content identity, platform and independent TRX evidence for each
-execution before the ordinary aggregate processes the component reports.
+`native-sdk`, `sdk` and `all` validation scopes and native developer package
+version increases. `sdk-inputs` prepares one Rust crate and browser adapter.
+`sdk-build` records the SDK, executable and notices for each RID. During a
+tool release, `sign-sdk` signs Windows and macOS executables and notarizes
+the macOS ZIPs. Standalone validation has no signing credentials.
+
+Each `sdk-platform` runner checks its input digests before running three
+matching starters, three mixed-language starters and three headless Workers.
+For each matching starter, `native-template-host` requires an actual install,
+activation, recovery and retirement. The collector checks the reserved
+distribution hashes, archive, installed identity, platform, report attempt
+and independent TRX evidence for all 18 executions. The ordinary aggregate
+requires every selected job, including signing when requested. Only the
+[protected publisher](../SUNDER-CORE-RELEASES.md#rust-cmake-and-standalone-tool-publication)
+can attest and promote the qualified downloads.
 
 The **Verify tests** job runs with `always()` when checks were selected, downloads
 available reports and runs `summarize-core-test-results.mjs <directory> --selection

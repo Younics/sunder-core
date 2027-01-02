@@ -10,6 +10,10 @@ on:
       - languages/csharp/dotnet/host/Sunder.Cli/Sunder.Cli.csproj
       - languages/csharp/dotnet/host/Sunder.Host.Supervisor/Sunder.Host.Supervisor.csproj
       - languages/csharp/dotnet/packages/*/*.csproj
+      - languages/csharp/dotnet/tools/Sunder.Native.Package/Sunder.Native.Package.csproj
+      - languages/rust/Cargo.toml
+      - languages/rust/ffi/Cargo.toml
+      - languages/cpp/CMakeLists.txt
       - languages/typescript/node/packages/*/package.json
   pull_request:
     paths: *version-files
@@ -22,7 +26,7 @@ on:
         default: release
         options: [release, validate]
       scope:
-        description: Scope for manual validation
+        description: Validation scope; native-sdk in release mode publishes or resumes only native developer packages
         type: choice
         default: all
         options: [all, sdk, native-sdk, npm, dotnet, app, host, cli, repository]
@@ -54,6 +58,10 @@ jobs:
       candidate_packages: ${{ steps.selection.outputs.candidate_packages }}
       native_sdk: ${{ steps.selection.outputs.native_sdk }}
       sdk_matrix: ${{ steps.selection.outputs.sdk_matrix }}
+      sdk_publication: ${{ steps.selection.outputs.sdk_publication }}
+      sdk_recover: ${{ steps.selection.outputs.sdk_recover }}
+      sign_tool: ${{ steps.selection.outputs.sign_tool }}
+      signing_matrix: ${{ steps.selection.outputs.signing_matrix }}
       compatibility_base: ${{ steps.selection.outputs.compatibility_base }}
       selected_count: ${{ steps.selection.outputs.selected_count }}
       nuget_count: ${{ steps.selection.outputs.nuget_count }}
@@ -75,13 +83,15 @@ jobs:
         id: selection
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B scripts/release/select_releases.py select
+          SCOPE: ${{ inputs.scope || 'all' }}
+        run: python3 -B scripts/release/select_releases.py select --scope "$SCOPE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: steps.selection.outputs.work == 'true' || steps.selection.outputs.selected_count != '0' || steps.selection.outputs.native_count != '0'
+        if: steps.selection.outputs.work == 'true' || steps.selection.outputs.selected_count != '0' || steps.selection.outputs.native_count != '0' || steps.selection.outputs.sdk_publication == 'true'
         with:
           name: core-release-selection
           path: |
             artifacts/release-plan.json
+            artifacts/native-sdk-plan.json
             artifacts/native-release-selection.json
             artifacts/validation-selection.json
           if-no-files-found: error
@@ -149,6 +159,8 @@ jobs:
       candidate_packages: ${{ needs.select.outputs.candidate_packages || needs.select-checks.outputs.candidate_packages }}
       native_sdk: ${{ needs.select.outputs.native_sdk || needs.select-checks.outputs.native_sdk }}
       sdk_matrix: ${{ needs.select.outputs.sdk_matrix || needs.select-checks.outputs.sdk_matrix }}
+      sdk_publication: ${{ needs.select.outputs.sdk_publication }}
+      sign_tool: ${{ needs.select.outputs.sign_tool }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -520,6 +532,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      attestations: read
     outputs:
       checksum: ${{ steps.shared.outputs.checksum }}
       attempt: ${{ steps.shared.outputs.attempt }}
@@ -530,6 +543,16 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           dotnet: 'false'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.preflight.outputs.sdk_publication == 'true'
+        with:
+          name: core-release-selection
+          path: artifacts
+      - name: Verify unchanged dependencies against their signed public releases
+        if: needs.preflight.outputs.sdk_publication == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release/native_sdk_release.py dependencies
       - name: Install the pinned Rust compiler and locked dependencies
         run: python3 -B scripts/ci/native_sdk.py install --rid linux-x64
       - name: Verify the SDK and create the exact shared inputs
@@ -542,10 +565,204 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  sdk-platform:
-    name: Test native SDKs · ${{ matrix.rid }}
+  sdk-build:
+    name: Build native SDKs · ${{ matrix.rid }}
     needs: [preflight, sdk-inputs]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.sdk-inputs.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.preflight.outputs.sdk_matrix) }}
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      win-x64: ${{ steps.build.outputs.win-x64 }}
+      win-arm64: ${{ steps.build.outputs.win-arm64 }}
+      linux-x64: ${{ steps.build.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.build.outputs.linux-arm64 }}
+      osx-x64: ${{ steps.build.outputs.osx-x64 }}
+      osx-arm64: ${{ steps.build.outputs.osx-arm64 }}
+    env:
+      RID: ${{ matrix.rid }}
+      SDK_INPUTS_SHA256: ${{ needs.sdk-inputs.outputs.checksum }}
+      PYTHONUTF8: '1'
+      CARGO_TERM_COLOR: never
+    steps:
+      - &sdk-checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - &sdk-shared
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sunder-sdk-inputs-${{ needs.sdk-inputs.outputs.attempt }}
+          path: artifacts/native-sdk/shared
+      - &sdk-msvc
+        name: Select native MSVC and the Windows SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/native-compilers.ps1
+      - &sdk-cmake
+        name: Check CMake and Ninja on the native runner
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]] && { ! command -v cmake || ! command -v ninja; }; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install --yes cmake ninja-build
+          fi
+          cmake --version
+          ninja --version
+      - &sdk-rust
+        name: Install Rust and check the actual runner and target
+        run: python3 -B scripts/ci/native_sdk.py install --rid "$RID"
+      - name: Build CMake SDK and self-contained package tool
+        id: build
+        run: python3 -B scripts/ci/native_sdk.py build --rid "$RID"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sunder-built-sdk-${{ matrix.rid }}-${{ steps.build.outputs.checksum }}
+          path: artifacts/native-sdk/built/
+          if-no-files-found: error
+          retention-days: 90
+
+  sign-sdk:
+    name: Sign standalone package tool · ${{ matrix.rid }}
+    needs: [select, sdk-inputs, sdk-build]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.sign_tool == 'true'
+      && needs.sdk-inputs.result == 'success' && needs.sdk-build.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    environment: sunder-app-signing
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.signing_matrix) }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      win-x64: ${{ steps.pack.outputs.win-x64 }}
+      win-arm64: ${{ steps.pack.outputs.win-arm64 }}
+      osx-x64: ${{ steps.pack.outputs.osx-x64 }}
+      osx-arm64: ${{ steps.pack.outputs.osx-arm64 }}
+    env:
+      RID: ${{ matrix.rid }}
+      SDK_INPUTS_SHA256: ${{ needs.sdk-inputs.outputs.checksum }}
+      SDK_BUILD_SHA256: ${{ needs.sdk-build.outputs[matrix.rid] }}
+    steps:
+      - *sdk-checkout
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: core-release-selection
+          path: artifacts
+      - &sdk-built
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sunder-built-sdk-${{ matrix.rid }}-${{ needs.sdk-build.outputs[matrix.rid] }}
+          path: artifacts/native-sdk/built
+      - name: Verify the source, platform and executable before signing
+        id: verified
+        shell: bash
+        run: python3 -B scripts/ci/native_sdk.py sign-input --rid "$RID"
+      - name: Azure login for Windows signing
+        if: runner.os == 'Windows'
+        uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
+        with: &azure-login
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Configure Azure Trusted Signing
+        id: windows-signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env: &azure-signing
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT || secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME || secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME || secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+        run: ./scripts/release/configure-windows-signing.ps1
+      - name: Sign and timestamp the Windows executable
+        id: win
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:SDK_UNSIGNED_SHA256 = '${{ steps.verified.outputs.unsigned }}'
+          ./scripts/release/sign-native-tool.ps1 artifacts/native-sdk/sunder-native.exe
+        env: &windows-signer
+          WINDOWS_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_PUBLISHER_SUBJECT || secrets.WINDOWS_PUBLISHER_SUBJECT }}
+          DLIB_PATH: ${{ steps.windows-signing.outputs.dlib_path }}
+          METADATA_PATH: ${{ steps.windows-signing.outputs.metadata_path }}
+      - name: Configure Apple signing and notarization
+        id: apple-signing
+        if: runner.os == 'macOS'
+        shell: bash
+        env: &apple-signing
+          APPLE_BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_BUILD_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_SIGNING_KEYCHAIN_PASSWORD }}
+          APPLE_SIGN_APP_IDENTITY: ${{ secrets.APPLE_SIGN_APP_IDENTITY }}
+        run: bash scripts/release/configure-apple-signing.sh
+      - name: Sign the macOS executable
+        id: mac
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          SDK_UNSIGNED_SHA256: ${{ steps.verified.outputs.unsigned }}
+          APPLE_SIGN_APP_IDENTITY: ${{ secrets.APPLE_SIGN_APP_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_KEYCHAIN_PATH: ${{ steps.apple-signing.outputs.keychain_path }}
+        run: |
+          file=artifacts/native-sdk/sunder-native
+          test "$(shasum -a 256 "$file" | cut -d ' ' -f 1)" = "$SDK_UNSIGNED_SHA256"
+          codesign --force --options runtime --timestamp --keychain "$APPLE_KEYCHAIN_PATH" \
+            --sign "$APPLE_SIGN_APP_IDENTITY" --entitlements scripts/release/macos/supervisor.entitlements.plist "$file"
+          codesign --verify --strict "$file"
+          codesign --display --verbose=4 "$file" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
+          echo "signed=$(shasum -a 256 "$file" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Package the signed executable
+        id: pack
+        shell: bash
+        env:
+          SDK_SIGNED_EXECUTABLE_SHA256: ${{ steps.win.outputs.signed || steps.mac.outputs.signed }}
+        run: python3 -B scripts/ci/native_sdk.py sign-output --rid "$RID"
+      - name: Notarize the exact macOS distribution
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          ARCHIVE: ${{ steps.pack.outputs.archive }}
+          APPLE_NOTARY_PROFILE: ${{ steps.apple-signing.outputs.notary_profile }}
+          APPLE_KEYCHAIN_PATH: ${{ steps.apple-signing.outputs.keychain_path }}
+        run: |
+          xcrun notarytool submit "$ARCHIVE" --wait --timeout 30m --output-format json \
+            --keychain "$APPLE_KEYCHAIN_PATH" --keychain-profile "$APPLE_NOTARY_PROFILE" | jq -e '.status == "Accepted"'
+      - &apple-cleanup
+        name: Clean up Apple signing keychain
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_KEYCHAIN_PATH: ${{ steps.apple-signing.outputs.keychain_path }}
+        run: |
+          if [[ -n "$APPLE_KEYCHAIN_PATH" && -f "$APPLE_KEYCHAIN_PATH" ]]; then security delete-keychain "$APPLE_KEYCHAIN_PATH"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sunder-signed-sdk-${{ matrix.rid }}-${{ steps.pack.outputs.checksum }}
+          path: artifacts/native-sdk/signed/
+          if-no-files-found: error
+          retention-days: 90
+
+  sdk-platform:
+    name: Test native SDKs · ${{ matrix.rid }}
+    needs: [preflight, sdk-inputs, sdk-build, sign-sdk]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.sdk-inputs.result == 'success'
+      && needs.sdk-build.result == 'success' && (needs.sign-sdk.result == 'success'
+      || (needs.preflight.outputs.sign_tool != 'true' && needs.sign-sdk.result == 'skipped')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -561,21 +778,23 @@ jobs:
     env:
       RID: ${{ matrix.rid }}
       SDK_INPUTS_SHA256: ${{ needs.sdk-inputs.outputs.checksum }}
+      SDK_BUILD_SHA256: ${{ needs.sdk-build.outputs[matrix.rid] }}
+      SDK_SIGN_TOOL: ${{ needs.preflight.outputs.sign_tool }}
+      SDK_SIGNED_SHA256: ${{ needs.sign-sdk.outputs[matrix.rid] }}
       PYTHONUTF8: '1'
       CARGO_TERM_COLOR: never
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
+      - *sdk-checkout
       - uses: ./.github/actions/setup
+      - *sdk-shared
+      - *sdk-built
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.preflight.outputs.sign_tool == 'true' && runner.os != 'Linux'
         with:
-          name: sunder-sdk-inputs-${{ needs.sdk-inputs.outputs.attempt }}
-          path: artifacts/native-sdk/shared
-      - name: Select native MSVC and the Windows SDK
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/ci/native-compilers.ps1
+          name: sunder-signed-sdk-${{ matrix.rid }}-${{ needs.sign-sdk.outputs[matrix.rid] }}
+          path: artifacts/native-sdk/signed
+      - *sdk-msvc
+      - *sdk-cmake
       - name: Select LLVM for freestanding WebAssembly
         if: runner.os == 'macOS'
         timeout-minutes: 5
@@ -603,30 +822,23 @@ jobs:
       - name: Prepare Linux C and C++ compilers
         if: runner.os == 'Linux'
         run: |
-          if ! command -v clang || ! command -v clang++ || ! command -v wasm-ld || ! command -v ninja; then
+          if ! command -v clang || ! command -v clang++ || ! command -v wasm-ld; then
             sudo apt-get -o Acquire::Retries=2 update
-            sudo apt-get -o Acquire::Retries=2 install --yes clang lld ninja-build
+            sudo apt-get -o Acquire::Retries=2 install --yes clang lld
           fi
-      - name: Install Rust and check the actual runner and target
-        run: python3 -B scripts/ci/native_sdk.py install --rid "$RID"
-      - name: Build CMake SDK and self-contained package tool
-        id: build
-        run: python3 -B scripts/ci/native_sdk.py build --rid "$RID"
+      - *sdk-rust
       - name: Test exact Rust, C, C++ and standalone authoring distributions
         id: consumers
-        env:
-          SDK_CMAKE_SHA256: ${{ steps.build.outputs.sdk }}
-          SDK_TOOL_SHA256: ${{ steps.build.outputs.tool }}
         run: python3 -B scripts/ci/native_sdk.py consumers --rid "$RID"
       - name: Install and exercise all three generated Workers through the Host
         env:
-          SDK_CMAKE_SHA256: ${{ steps.build.outputs.sdk }}
-          SDK_TOOL_SHA256: ${{ steps.build.outputs.tool }}
+          SDK_CMAKE_SHA256: ${{ steps.consumers.outputs.sdk }}
+          SDK_TOOL_SHA256: ${{ steps.consumers.outputs.tool }}
           SDK_STARTERS_SHA256: ${{ steps.consumers.outputs.starters }}
           SDK_ARCHIVE_SHA256: ${{ steps.consumers.outputs.archive }}
         run: python3 -B scripts/ci/native_sdk.py host --rid "$RID"
       - name: Retain the tested distributions, starters and Host reports
-        if: always() && (steps.build.outcome == 'success' || hashFiles('artifacts/native-sdk/result/**') != '')
+        if: always() && (steps.consumers.outcome == 'success' || hashFiles('artifacts/native-sdk/result/**') != '')
         uses: ./.github/actions/retain-test-report
         with:
           name: sunder-${{ job.status == 'success' && 'results' || 'diagnostics' }}-selected-native-sdk-${{ matrix.rid }}-attempt-${{ github.run_attempt }}
@@ -635,7 +847,7 @@ jobs:
   validation:
     name: Verify tests
     if: always() && (needs.select.outputs.work == 'true' || needs.select-checks.outputs.work == 'true')
-    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers, sdk-inputs, sdk-platform]
+    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers, sdk-inputs, sdk-build, sign-sdk, sdk-platform]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -670,16 +882,20 @@ jobs:
           python3 -B scripts/ci/report.py arrange-reports --manifest "$RUNNER_TEMP/core-test-artifacts.json"
           --directory artifacts/ci-results/downloaded --output artifacts/ci-results/selected
       - name: Recover the original Rust SDK and view adapter
-        if: needs.preflight.outputs.native_sdk == 'true' && needs.sdk-inputs.result == 'success'
+        if: needs.preflight.outputs.native_sdk == 'true' && needs.sdk-platform.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: sunder-sdk-inputs-${{ needs.sdk-inputs.outputs.attempt }}
           path: artifacts/native-sdk/shared
       - name: Verify native SDK inputs, outputs and all Host executions
         id: sdk-audit
-        if: needs.preflight.outputs.native_sdk == 'true'
+        # A missing runner fails the aggregate's required-job check. Avoid a
+        # second failure here that would hide the original acquisition error.
+        if: needs.preflight.outputs.native_sdk == 'true' && needs.sdk-platform.result == 'success'
         env:
           SDK_INPUTS_SHA256: ${{ needs.sdk-inputs.outputs.checksum }}
+          SDK_SIGN_TOOL: ${{ needs.preflight.outputs.sign_tool }}
+          SDK_SIGNATURES: ${{ toJSON(needs.sign-sdk.outputs) }}
         run: python3 -B scripts/ci/native_sdk.py audit
       - name: Link test jobs
         if: always()
@@ -859,40 +1075,24 @@ jobs:
       - name: Azure login for Windows signing
         if: steps.retained.outputs.reuse != 'true' && runner.os == 'Windows'
         uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+        with: *azure-login
       - name: Configure Azure Trusted Signing
         id: windows-signing
         if: steps.retained.outputs.reuse != 'true' && runner.os == 'Windows'
         shell: pwsh
-        env:
-          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT || secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
-          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME || secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
-          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME || secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+        env: *azure-signing
         run: ./scripts/release/configure-windows-signing.ps1
       - name: Configure Apple signing and notarization
         id: apple-signing
         if: steps.retained.outputs.reuse != 'true' && runner.os == 'macOS'
         shell: bash
-        env:
-          APPLE_BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_BUILD_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_SIGNING_KEYCHAIN_PASSWORD }}
-          APPLE_SIGN_APP_IDENTITY: ${{ secrets.APPLE_SIGN_APP_IDENTITY }}
+        env: *apple-signing
         run: bash scripts/release/configure-apple-signing.sh
       - name: Package Sunder for Windows
         id: windows_package
         if: steps.retained.outputs.reuse != 'true' && runner.os == 'Windows'
         shell: pwsh
-        env:
-          WINDOWS_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_PUBLISHER_SUBJECT || secrets.WINDOWS_PUBLISHER_SUBJECT }}
-          DLIB_PATH: ${{ steps.windows-signing.outputs.dlib_path }}
-          METADATA_PATH: ${{ steps.windows-signing.outputs.metadata_path }}
+        env: *windows-signer
         run: |
           ./scripts/release/package-sunder.ps1 -Version $env:VERSION -Runtime $env:RUNTIME -Channel $env:RELEASE_CHANNEL `
             -GitHubRepositoryUrl $env:RELEASE_REPO_URL -StrictRelease `
@@ -927,13 +1127,7 @@ jobs:
           path: artifacts/velopack/${{ env.RELEASE_CHANNEL }}/${{ matrix.rid }}/*
           if-no-files-found: error
           retention-days: 90
-      - name: Clean up Apple signing keychain
-        if: always() && runner.os == 'macOS'
-        shell: bash
-        env:
-          APPLE_KEYCHAIN_PATH: ${{ steps.apple-signing.outputs.keychain_path }}
-        run: |
-          if [[ -n "$APPLE_KEYCHAIN_PATH" && -f "$APPLE_KEYCHAIN_PATH" ]]; then security delete-keychain "$APPLE_KEYCHAIN_PATH"; fi
+      - *apple-cleanup
       - name: Summarize App packaging
         if: always()
         env:
@@ -1149,10 +1343,95 @@ jobs:
           python3 -B scripts/release/sdk_release.py download --directory artifacts/retained-packages
           python3 -B scripts/release/sdk_release.py finalize --directory artifacts/retained-packages
 
+  publish-sdk:
+    name: Publish Rust, CMake and standalone developer tools
+    needs: [select, validation, publish-native, finalize]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.sdk_publication == 'true'
+      && (needs.validation.result == 'success' || (needs.select.outputs.sdk_recover == 'true'
+        && needs.select.outputs.work == 'false' && needs.validation.result == 'skipped'))
+      && (needs.publish-native.result == 'success' || (needs.select.outputs.native_count == '0' && needs.publish-native.result == 'skipped'))
+      && (needs.finalize.result == 'success' || (needs.select.outputs.selected_count == '0' && needs.finalize.result == 'skipped')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: sunder-core-release
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      CRATES_IO_OWNER_ID: ${{ vars.CRATES_IO_OWNER_ID }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: core-release-selection
+          path: artifacts
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        if: needs.select.outputs.sdk_recover != 'true'
+        with:
+          global-json-file: global.json
+      - name: Download the exact audited native SDK distributions
+        if: needs.select.outputs.sdk_recover != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sunder-tested-native-sdk-${{ needs.validation.outputs.qualification }}
+          path: artifacts/native-sdk/tested
+      - name: Check the release plan and all signed subjects
+        if: needs.select.outputs.sdk_recover != 'true'
+        id: subjects
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_QUALIFICATION_SHA256: ${{ needs.validation.outputs.qualification }}
+        run: python3 -B scripts/release/native_sdk_release.py prepare
+      - name: Sign the exact SDK downloads and their qualification
+        if: needs.select.outputs.sdk_recover != 'true' && steps.subjects.outputs.reuse == 'false'
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: artifacts/native-sdk/subjects.txt
+          create-storage-record: false
+      - name: Retain and verify package drafts
+        if: needs.select.outputs.sdk_recover != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: python3 -B scripts/release/native_sdk_release.py stage
+      - name: Recover original signed distributions
+        if: needs.select.outputs.sdk_recover == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release/native_sdk_release.py recover
+      - name: Check crates.io ownership, version and published checksum
+        id: authority
+        run: python3 -B scripts/release/native_sdk_release.py authorize
+      - name: Bootstrap sunder-sdk once
+        if: steps.authority.outputs.credential == 'bootstrap' && github.event_name == 'workflow_dispatch' && inputs.scope == 'native-sdk'
+        env:
+          SDK_CRATE_AUTHORITY: bootstrap
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
+        run: python3 -B scripts/release/native_sdk_release.py publish
+      - name: Request a short-lived crates.io publishing token
+        if: steps.authority.outputs.credential == 'trusted'
+        id: rust-login
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish the retained crate
+        if: steps.authority.outputs.credential == 'trusted'
+        env:
+          SDK_CRATE_AUTHORITY: trusted
+          CARGO_REGISTRY_TOKEN: ${{ steps.rust-login.outputs.token }}
+        run: python3 -B scripts/release/native_sdk_release.py publish
+      - name: Verify public dependencies and promote the generator last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release/native_sdk_release.py finalize
+
   summary:
     name: Summary
-    if: always() && (needs.select.result == 'failure' || needs.select-checks.result == 'failure' || needs.select.outputs.work == 'true' || needs.select-checks.outputs.work == 'true' || needs.select.outputs.selected_count > 0 || needs.select.outputs.native_count > 0)
-    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers, sdk-inputs, sdk-platform, validation, prepare-native, package-native, package-app, publish-native, stage, publish-npm, publish-nuget, finalize]
+    if: always() && (needs.select.result == 'failure' || needs.select-checks.result == 'failure' || needs.select.outputs.work == 'true' || needs.select-checks.outputs.work == 'true' || needs.select.outputs.selected_count > 0 || needs.select.outputs.native_count > 0 || needs.select.outputs.sdk_publication == 'true')
+    needs: [select, select-checks, preflight, components, platform, native-consumers, package-consumers, sdk-inputs, sdk-build, sign-sdk, sdk-platform, validation, prepare-native, package-native, package-app, publish-native, stage, publish-npm, publish-nuget, finalize, publish-sdk]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

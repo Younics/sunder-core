@@ -12,10 +12,13 @@
 | `host/vX.Y.Z` | Current-user Supervisor with its nested Runtime worker |
 | `nuget-<package>/vX.Y.Z` | One public NuGet project |
 | `npm-<package>/vX.Y.Z` | One public npm project |
+| `crate-sunder-sdk/vX.Y.Z` | The `sunder-sdk` crate on crates.io and its exact `.crate` download |
+| `cmake-sunder/vX.Y.Z` | Six Sunder C and C++ SDK ZIPs with static libraries, headers and CMake configuration |
+| `tool-sunder-native/vX.Y.Z` | Six self-contained `sunder-native` ZIPs with starters and offline documentation |
 
-Each developer package owns its version: `<Version>` in its `.csproj`, or `version`
-in its npm `package.json`. The public inventory lists identities/paths, not a second
-version ledger. Examples are `nuget-sunder-sdk/v1.2.0`,
+Each developer package owns its version in its `.csproj`, `package.json`,
+`Cargo.toml` or `CMakeLists.txt`. The public inventory lists identities and paths.
+Examples are `nuget-sunder-sdk/v1.2.0`,
 `nuget-sunder-sdk-worker/v1.1.1` and `npm-younics-sunder-package-tool/v2.0.0`.
 Historical combined `sdk/v*` releases remain recognizable by their package assets;
 new publication does not create coordinated SDK tags.
@@ -29,7 +32,9 @@ prerelease announcements use `make_latest=false`. npm consumer channels are
 **Release** is the single workflow, at `.github/workflows/sunder-sdk-release.yml`.
 Its path preserves existing publisher trust and provenance. On protected `main`,
 only versions increased by the merge are compared with published history.
-Manual `mode: release` checks all versions and can resume pending drafts.
+Manual `mode: release` checks the App, Host, CLI, NuGet and npm streams and
+can resume pending drafts. To publish or resume **only** the Rust, CMake and
+standalone tool streams, use `mode: release`, `scope: native-sdk`.
 Selection runs before toolchain setup. Each newer output selects its test owners,
 then packages and publishes in the same run. Shared owners run once.
 
@@ -40,6 +45,7 @@ then packages and publishes in the same run. Shared owners run once.
 | App | App, Host, CLI | Bundled output and installer checks |
 | Host | Host | Official runtimes on six native RIDs |
 | CLI | CLI | Host/Runtime client contracts |
+| Rust, CMake or standalone tool | Native SDK checks | Six native runners, 54 generated projects and 18 Host lifecycles |
 
 `Sunder.Sdk.Avalonia` additionally selects App validation. Host validation already
 owns client contracts, so combined selections omit the separate CLI-client scenario.
@@ -167,7 +173,7 @@ Pins remain owned by [the toolchain policy](package-toolchains.md).
 
 ### Tested-byte handoff
 
-The generated plan captures the workflow source and selected project metadata.
+For NuGet and npm the generated plan captures the workflow source and selected project metadata.
 CI packs selected projects once and consumes those archives in its artifact tests.
 Release documentation is bound to the same committed source before packing, then
 source inputs are restored. Publication never rebuilds, repacks or edits an archive.
@@ -191,11 +197,66 @@ Duplicate/case-colliding names, changed source and conflicting retries fail.
 Source SHAs, asset IDs and hashes are derived provenance, not operator inputs.
 See [retained handoffs](../scripts/release/RETAINED-HANDOFFS.md).
 
+### Rust, CMake and standalone tool publication
+
+The three native developer packages have independent stable versions. The private
+`sunder-c` bridge tracks the CMake SDK version and pins the Rust crate. The tool
+project pins both SDK versions. Update those pins together with their owners.
+An increase on `main` selects the changed streams after the initial publication.
+Publishing a new generator against unchanged SDKs retrieves their exact signed
+GitHub downloads and checks the public crate against crates.io. The consumers
+use the crate's own lock. The embedded C and C++ view headers must match the
+published SDK. When building a new CMake distribution, keep its Rust sources,
+manifest and locked dependencies aligned with the selected crate.
+
+1. Run `mode: validate`, `scope: native-sdk` first. Check the Rust API, headers,
+   minimum compiler, native consumers and the three Host tests for each RID.
+   This dispatch has no signing or registry credentials.
+2. Before the first release, protect `crate-sunder-sdk/v*`, `cmake-sunder/v*`
+   and `tool-sunder-native/v*` against updates and deletion. Permit creation by
+   the release workflow. Use the existing `sunder-app-signing` and
+   `sunder-core-release` environments restricted to protected `main` for these jobs.
+3. In `sunder-core-release`, set `CRATES_IO_OWNER_ID` to the approved account's
+   numeric crates.io **user** ID. For initial registration only, set the
+   `CRATES_IO_BOOTSTRAP_TOKEN` secret to a short-lived token issued by that
+   account with permission to publish a new crate. Verify the account and name
+   before approval. An occupied name, including `sunder_sdk`, stops bootstrap.
+4. Dispatch `mode: release`, `scope: native-sdk` from protected `main` for that
+   first publication. It selects all three streams. The signing environment
+   signs and timestamps Windows executables and signs and notarizes the exact
+   macOS ZIPs. Separate native runners test the resulting distributions without
+   signing credentials. Windows ARM64 signing uses the x64 signing client;
+   qualification runs on ARM64. Both Windows jobs require the approved
+   publisher's DER-encoded certificate subject SHA-256 in `eng/release/tooling.json`.
+   Review that identity against previously verified public installers before
+   any change. Short-lived certificate renewal alone does not change it.
+5. After successful registration, revoke and remove the bootstrap token. Set up
+   [crates.io Trusted Publishing](https://crates.io/docs/trusted-publishing)
+   for `Younics/sunder-core`, workflow `sunder-sdk-release.yml`, environment
+   `sunder-core-release`. Subsequent uploads require that trust and the configured
+   owner. They use a short-lived OIDC exchange.
+
+The protected publisher checks all thirteen audited downloads before signing the
+selected file names and SHA-256 digests, plan and qualification with GitHub build
+provenance. This includes the Linux ZIPs and all CMake SDKs. It retains drafts
+before uploading the tested `.crate` through the registry API. It verifies the
+sparse-index checksum, yanked state, owner and downloaded bytes before promoting
+the crate release, CMake SDK and finally the generator. Check the
+[author guide](native-packages.md) for client-side verification.
+
+For a lost upload response, preserve the original run. The publisher checks the
+registry for the same bytes and never automatically repeats an uncertain upload.
+Re-run failed jobs for an incomplete stage. A fully staged batch can be resumed
+by an explicit `native-sdk` release dispatch with matching versions on the same
+source or a descendant. Recovery verifies the original signed subjects, tags,
+source and run, including any streams already promoted. Reject conflicting
+downloads and preserve the original evidence.
+
 ### Registry authentication
 
-Use a main-only `sunder-core-release` environment. No per-release reviewer, manual
-approval reference, compatibility-base commit, source SHA or asset locator is
-required. Protect `main`, and protect `nuget-*/v*` and `npm-*/v*` against updates and
+Use the protected `sunder-core-release` environment and its configured approvals.
+Release selection derives source commits and asset locations automatically.
+Protect `main`, and protect `nuget-*/v*` and `npm-*/v*` against updates and
 deletion while permitting the workflow token to create them. App/CLI/Host keep their
 own restricted creation/signing policies. Keep release jobs serialized.
 
