@@ -1,0 +1,91 @@
+#![cfg(target_arch = "wasm32")]
+#![no_std]
+
+mod bindings;
+#[path = "../../src/views/main.rs"]
+mod panel;
+
+use sunder::ui::{Call, Client, Failure, Label, Value};
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    core::arch::wasm32::unreachable()
+}
+
+#[link(wasm_import_module = "sunder")]
+unsafe extern "C" {
+    fn display(data: *const u8, size: usize);
+    fn field(kind: u32, data: *const u8, size: usize, number: f64) -> u32;
+    fn submit(id: u32, method: u32) -> u32;
+}
+
+const CAPACITY: usize = 32768;
+static mut BUFFER: [u8; CAPACITY] = [0; CAPACITY];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sunder_buffer() -> *mut u8 {
+    (&raw mut BUFFER).cast()
+}
+
+fn input<T>(size: usize, handle: impl FnOnce(&str) -> T) -> T {
+    assert!(size <= CAPACITY);
+    // The single-threaded adapter fills this buffer before entering Wasm.
+    // Imports only copy out, never reenter or write to the buffer. A borrow
+    // cannot escape the synchronous call into authored code.
+    let bytes = unsafe { core::slice::from_raw_parts(sunder_buffer(), size) };
+    handle(core::str::from_utf8(bytes).unwrap())
+}
+
+fn show(value: &str) {
+    unsafe { display(value.as_ptr(), value.len()) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sunder_label(key: u32) {
+    show(panel::label(match key {
+        0 => Label::Heading,
+        1 => Label::Placeholder,
+        2 => Label::Action,
+        3 => Label::Pending,
+        _ => return,
+    }));
+}
+
+fn send(call: Call, method: u32, fields: &[Value<'_>]) -> bool {
+    for &value in fields {
+        let (kind, data, number) = match value {
+            Value::Text(s) => (0, s, 0.0),
+            Value::Boolean(b) => (1, "", if b { 1.0 } else { 0.0 }),
+            Value::Integer(n) => (2, "", n as f64),
+            Value::Number(n) => (3, "", n),
+        };
+        if unsafe { field(kind, data.as_ptr(), data.len(), number) } != 1 {
+            return false;
+        }
+    }
+    unsafe { submit(call.id(), method) == 1 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sunder_send(id: u32, size: usize) -> u32 {
+    let client = Client::new(Call::new(id).unwrap(), send);
+    input(size, |name| panel::submit(client, name)) as u32
+}
+
+#[unsafe(no_mangle)]
+#[allow(unused_variables)]
+pub extern "C" fn sunder_complete(id: u32, method: u32, status: u32, size: usize, number: f64) {
+    let call = Call::new(id).unwrap();
+    let status = match status {
+        0 => Ok(()),
+        1 => Err(Failure::Unavailable),
+        2 => Err(Failure::Cancelled),
+        _ => Err(Failure::InvalidResponse),
+    };
+    input(size, |data| {
+        show(match method {
+@complete@
+            _ => return,
+        });
+    });
+}

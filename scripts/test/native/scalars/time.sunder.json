@@ -1,0 +1,25 @@
+{
+  "service": "time",
+  "methods": {
+    "score": {
+      "idempotency": "idempotent",
+      "request": {
+        "label": { "type": "string", "minLength": 0, "maxLength": 3 },
+        "itemCount": { "type": "integer", "minimum": -8, "maximum": 8 },
+        "ratio": { "type": "number" },
+        "enabled": { "type": "boolean" }
+      },
+      "result": { "type": "integer", "minimum": -4, "maximum": 4 }
+    },
+    "scale": {
+      "idempotency": "none",
+      "request": { "factor": { "type": "number" } },
+      "result": { "type": "number" }
+    },
+    "accept": {
+      "idempotency": "none",
+      "request": { "value": { "type": "integer" } },
+      "result": { "type": "boolean" }
+    }
+  }
+}

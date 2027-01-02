@@ -1,0 +1,60 @@
+#ifdef __cplusplus
+#include "bindings.hpp"
+#else
+#include "bindings.h"
+#endif
+
+#define IMPORT(name) __attribute__((import_module("sunder"), import_name(name)))
+#define EXPORT(name) __attribute__((export_name(name)))
+IMPORT("display") void sunder_display(const char *, size_t);
+IMPORT("field") int sunder_field(uint32_t, const char *, size_t, double);
+IMPORT("submit") int sunder_submit(sunder_ui_call, uint32_t);
+
+static char buffer[32768];
+EXPORT("sunder_buffer") char *sunder_buffer(void) { return buffer; }
+
+static void show(sunder_ui_text value) {
+    sunder_display(value.data, value.size);
+}
+
+EXPORT("sunder_label") void sunder_label(uint32_t key) {
+    if (key > SUNDER_UI_PENDING) return;
+#ifdef __cplusplus
+    show(label(static_cast<sunder_ui_label>(key)).borrow());
+#else
+    show(label((sunder_ui_label)key));
+#endif
+}
+
+static int send_fields(sunder_ui_call call, uint32_t method, const sunder_ui_value *fields, size_t count) {
+    if (count > 32) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        const sunder_ui_value *v = fields + i;
+        if (!sunder_field(v->kind, v->text.data, v->text.size, v->number)) return 0;
+    }
+    return sunder_submit(call, method);
+}
+
+EXPORT("sunder_send") int sunder_send(sunder_ui_call call, size_t size) {
+    if (!call || size > sizeof buffer) return 0;
+    sunder_ui_client raw = {call, send_fields};
+#ifdef __cplusplus
+    sunder::ui::client client(raw);
+    return submit(client, sunder_ui_string(buffer, size));
+#else
+    return submit(raw, sunder_ui_string(buffer, size));
+#endif
+}
+
+EXPORT("sunder_complete") void sunder_complete(sunder_ui_call call, uint32_t method,
+                                              uint32_t state, size_t size, double number) {
+    if (!call || size > sizeof buffer || state > SUNDER_UI_INVALID_RESPONSE) return;
+    sunder_ui_status status = (sunder_ui_status)state;
+    sunder_ui_text data = sunder_ui_string(buffer, size);
+    (void)data;
+    (void)number;
+    switch (method) {
+@complete@
+    default: return;
+    }
+}

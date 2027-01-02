@@ -10,4 +10,4 @@ name = "worker-conformance"
 path = "main.rs"
 
 [dependencies]
-sunder = { package = "younics-sunder-sdk", path = ".." }
+sunder = { package = "sunder-sdk", path = ".." }

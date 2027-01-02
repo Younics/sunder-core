@@ -15,7 +15,7 @@ import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[3]
-NAME = "younics-sunder-sdk"
+NAME = "sunder-sdk"
 
 
 def digest(path):
@@ -23,7 +23,7 @@ def digest(path):
 
 
 def install(archive, sha, vendor):
-    match = re.fullmatch(r"younics-sunder-sdk-(\d+\.\d+\.\d+)\.crate", archive.name)
+    match = re.fullmatch(re.escape(NAME) + r"-(\d+\.\d+\.\d+)\.crate", archive.name)
     if not match or digest(archive) != sha:
         raise ValueError("Invalid Rust SDK name or checksum")
     version = match[1]

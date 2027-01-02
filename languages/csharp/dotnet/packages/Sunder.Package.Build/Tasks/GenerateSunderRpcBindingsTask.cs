@@ -136,6 +136,7 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
         AppCompileItems = [];
         PackageRolePlans = [];
         if (!string.IsNullOrEmpty(ContractOperation)) return ExecuteOwnedContractOperation();
+        string? generatedDirectory = null;
         string? stagingPath = null;
         string? stagingMarkerPath = null;
 
@@ -156,7 +157,7 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
             if (!TryResolveConfiguration(
                     out var projectDirectory,
                     out var intermediateOutputPath,
-                    out var generatedDirectory,
+                    out generatedDirectory,
                     out var markerPath))
             {
                 return false;
@@ -380,8 +381,7 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
         }
         finally
         {
-            TryDeleteStagedDirectory(stagingPath);
-            TryDeleteStagedFile(stagingMarkerPath);
+            GeneratedOutputTransaction.DiscardStages(generatedDirectory, stagingPath, stagingMarkerPath);
         }
     }
 
@@ -1774,21 +1774,6 @@ public sealed partial class GenerateSunderRpcBindingsTask : Microsoft.Build.Util
         catch
         {
             // A failed stage is outside the published ownership pair and can be collected later.
-        }
-    }
-
-    private static void TryDeleteStagedFile(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        try
-        {
-            if (!GeneratedOutputPathSafety.PathExists(path)) return;
-            if (Directory.Exists(path) && !GeneratedOutputPathSafety.IsReparsePoint(path)) return;
-            File.Delete(path);
-        }
-        catch
-        {
-            // A failed marker stage is outside the published ownership pair and can be collected later.
         }
     }
 

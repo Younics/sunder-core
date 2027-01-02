@@ -38,6 +38,9 @@
     <Project Path="languages/csharp/dotnet/tests/Sunder.Sdk.PublicApi.Tests/Sunder.Sdk.PublicApi.Tests.csproj" />
     <Project Path="languages/csharp/dotnet/tests/Sunder.Sdk.Worker.Tests/Sunder.Sdk.Worker.Tests.csproj" />
   </Folder>
+  <Folder Name="/Tooling/">
+    <Project Path="languages/csharp/dotnet/tools/Sunder.Native.Package/Sunder.Native.Package.csproj" />
+  </Folder>
   <Folder Name="/Tooling/Execution Runtimes/">
     <Project Path="languages/csharp/dotnet/tools/Sunder.ExecutionRuntime.Build/Sunder.ExecutionRuntime.Build.csproj" />
     <Project Path="languages/csharp/dotnet/tests/Sunder.ExecutionRuntime.Build.Tests/Sunder.ExecutionRuntime.Build.Tests.csproj" />

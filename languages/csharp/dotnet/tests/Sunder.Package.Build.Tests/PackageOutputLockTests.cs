@@ -351,7 +351,9 @@ public sealed class PackageOutputLockTests
         Directory.CreateDirectory(output);
         File.WriteAllText(Path.Combine(output, "generation.txt"), "old");
         var token = Guid.NewGuid().ToString("D");
-        var staged = output + ".stage-" + Guid.NewGuid().ToString("N");
+        var staged = output + ".stage-" + Guid.NewGuid().ToString(developmentHandoff ? "N" : "D");
+        var neighbors = new[] { output + ".stage-notes", output + ".backup-source", output + GeneratedOutputTransaction.TransactionSuffix + ".write-mine" };
+        foreach (var neighbor in neighbors) File.WriteAllText(neighbor, "keep");
         var backup = output + ".backup-" + token;
         Directory.CreateDirectory(staged);
         File.WriteAllText(Path.Combine(staged, "generation.txt"), "new");
@@ -388,12 +390,42 @@ public sealed class PackageOutputLockTests
             File.Move(stagedImports, imports);
         }
 
-        GeneratedOutputTransaction.RecoverAndCleanup(
-            GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(output));
+        var good = File.ReadAllText(journal);
+        foreach (var invalid in new[]
+        {
+            good.Replace("\"existed\":true", "\"existed\":false,\"existed\":true"),
+            good.Replace("\"existed\":true", "\"existed\":true,\"unknown\":true"),
+            good.Replace(".stage-", ".stage-not-a-token-"),
+        })
+        {
+            File.WriteAllText(journal, invalid);
+            Assert.Throws<InvalidDataException>(() => GeneratedOutputTransaction.RecoverAndCleanup(output));
+            Assert.Equal("new", File.ReadAllText(Path.Combine(output, "generation.txt")));
+            Assert.Equal("old", File.ReadAllText(Path.Combine(backup, "generation.txt")));
+        }
+        File.WriteAllText(journal, good);
+        File.WriteAllText(journal + ".installed", token[..8]);
+        if (developmentHandoff)
+        {
+            // A second destination appeared before its rename. Rollback restores
+            // the first output, then stops with both versions of the second.
+            File.Move(imports, stagedImports);
+            File.WriteAllText(imports, "unrelated");
+            Assert.Throws<IOException>(() => GeneratedOutputTransaction.RecoverAndCleanup(output));
+            GeneratedOutputTransaction.DiscardStages(output, staged, stagedImports);
+            Assert.Equal("old", File.ReadAllText(Path.Combine(output, "generation.txt")));
+            Assert.Equal("new", File.ReadAllText(Path.Combine(staged, "generation.txt")));
+            Assert.Equal("unrelated", File.ReadAllText(imports));
+            Assert.Equal("new selection", File.ReadAllText(stagedImports));
+            File.Delete(imports);
+        }
+        GeneratedOutputTransaction.RecoverAndCleanup(GeneratedOutputPathSafety.NormalizeTrustedSystemAliases(output));
 
         Assert.Equal("old", File.ReadAllText(Path.Combine(output, "generation.txt")));
         if (developmentHandoff) Assert.Equal("old selection", File.ReadAllText(imports));
+        foreach (var neighbor in neighbors) Assert.Equal("keep", File.ReadAllText(neighbor));
         Assert.False(File.Exists(journal));
+        Assert.False(File.Exists(journal + ".installed"));
 
         using var mutated = JsonDocument.Parse("""{"schemaVersion":1,"token":"x","coordinatorPath":"x","outputs":[],"seeded":true}""");
         Assert.ThrowsAny<Exception>(() => AssertDocumentProperties(

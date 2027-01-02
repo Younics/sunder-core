@@ -32,7 +32,7 @@ def version():
         crate = tomllib.load(f)["package"]
     dep = manifest["dependencies"]["sunder"]
     if (identity["name"] != "sunder-c" or identity["publish"] is not False
-            or dep["package"] != crate["name"] or dep["version"] != "=" + crate["version"]
+            or crate["name"] != "sunder-sdk" or dep["package"] != crate["name"] or dep["version"] != "=" + crate["version"]
             or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", v)
             or (CPP / "CMakeLists.txt").read_text().splitlines()[1] != f"project(Sunder VERSION {v} LANGUAGES NONE)"):
         raise ValueError("Check native SDK versions and the private bridge dependency")

@@ -1,6 +1,7 @@
 // @ts-check
 import { Self } from "#sunder/api";
 import { createUiContext } from "@younics/sunder-sdk/ui";
+import { id, name as displayName } from "../../sunder.package.json";
 import { panelLabels } from "./labels.mjs";
 import { greetingPanel } from "./screen.mjs";
 
@@ -14,7 +15,8 @@ export const mount = async view => {
   view.release("panel.wasm");
   const owner = createUiContext(Self, view);
   const api = owner.api(Self);
-  const panel = greetingPanel(view, styles, name => api.greetings.greet({ name }, { signal: view.signal }), labels);
+  const panel = greetingPanel(view, { id, name: displayName }, styles,
+    name => api.greetings.greet({ name }, { signal: view.signal }), labels);
   return {
     theme: panel.theme,
     async dispose() {

@@ -160,7 +160,7 @@ def check_greeting_starter(package, manifest):
         raise ValueError("Unexpected starter provider or permissions")
 
 
-def check_portable_starter(archive, language, *, contract="greetings"):
+def check_portable_starter(archive, language, *, contract="greetings", native_rid=None):
     # CLI validation checks integrity. A valid headless or overprivileged
     # package would still be the wrong result for these template options.
     with ZipFile(archive) as package:
@@ -171,10 +171,11 @@ def check_portable_starter(archive, language, *, contract="greetings"):
         if language != "avalonia":
             css, = [f for f in inventory["files"] if f["path"] == "view.css"]
             check_starter_styles(package, "ui/objects/" + css["sha256"])
-    expected_rids = sorted(row["rid"] for row in platforms()["include"])
+    expected_rids = [native_rid] if native_rid else sorted(row["rid"] for row in platforms()["include"])
+    kind = "native-worker" if native_rid else "worker"
     if manifest["manifestVersion"] != 3 or sorted(target["rid"] for target in manifest["targets"]) != expected_rids or any(
-            target["role"] != "runtime" or target["kind"] != "worker" for target in manifest["targets"]):
-        raise ValueError("Expected one portable UI and six Worker targets")
+            target["role"] != "runtime" or target["kind"] != kind for target in manifest["targets"]):
+        raise ValueError("Unexpected portable starter Worker targets")
     view, = manifest["ui"]["views"]
     avalonia = language == "avalonia"
     method = {"greetings": ".greetings:greetings:greet", "sample": ".sample:sample:greet",
@@ -188,6 +189,7 @@ def check_portable_starter(archive, language, *, contract="greetings"):
     paths = {f["path"] for f in inventory["files"]}
     scripts = {"view.mjs", "view.css"}
     if language in ("rust", "c", "cpp"): scripts.add("panel.wasm")
+    if native_rid: scripts.add("bindings.json")
     if inventory["entry"] != entry or (not avalonia and paths != scripts):
         raise ValueError("Unexpected portable starter assets")
 

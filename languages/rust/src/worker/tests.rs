@@ -35,6 +35,41 @@ fn fragmented_frame_stops_at_the_exact_boundary() {
 }
 
 #[test]
+fn rpc_integers_use_the_exact_token_and_leave_the_envelope_strict() {
+    for (number, expected) in [
+        ("-0", Some(0)),
+        ("0e-99999999999", Some(0)),
+        ("-40.0e-1", Some(-4)),
+        ("0.03E+02", Some(3)),
+        ("100000000000000000000.00e-20", Some(1)),
+        ("9007199254740991.0", Some(9_007_199_254_740_991)),
+        ("-90071992547409910e-1", Some(-9_007_199_254_740_991)),
+        ("1.00000000000000001", None),
+        ("1e-500", None),
+        ("9007199254740990.9", None),
+        ("9007199254740992.0", None),
+        ("1e100", None),
+    ] {
+        let raw = format!(r#"{{"na\u006de":{number},"other":"🌻"}}"#);
+        let mut frame = vec![];
+        write(
+            &mut frame,
+            format!(r#"{{"type":"host.invoke","sessionGeneration":1.0,"request":{raw}}}"#)
+                .as_bytes(),
+        )
+        .unwrap();
+        let message = read(&mut &frame[..], Limits::BOOTSTRAP).unwrap();
+        assert_eq!(message.payload_size, raw.len());
+        assert_eq!(
+            message.value["request"]["name"].as_i64(),
+            expected,
+            "{number}"
+        );
+        assert!(integer(&message.value["sessionGeneration"]).is_err());
+    }
+}
+
+#[test]
 fn utc_timestamps_are_canonical() {
     for invalid in [
         "0000-01-01T00:00:00.0000000Z",

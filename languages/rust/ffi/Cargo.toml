@@ -10,4 +10,4 @@ publish = false
 crate-type = ["staticlib"]
 
 [dependencies]
-sunder = { package = "younics-sunder-sdk", path = "..", version = "=1.0.0" }
+sunder = { package = "sunder-sdk", path = "..", version = "=1.0.0" }

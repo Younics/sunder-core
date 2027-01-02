@@ -61,7 +61,7 @@ public sealed partial class ManageSunderPackageRoleInputsTask
                     GeneratedOutputTransaction.Commit(new(output, stage), new(digest, digestStage));
                 }
             }
-            finally { if (System.IO.File.Exists(stage)) System.IO.File.Delete(stage); if (System.IO.File.Exists(digestStage)) System.IO.File.Delete(digestStage); }
+            finally { GeneratedOutputTransaction.DiscardStages(output, stage, digestStage); }
             Log.LogMessage(MessageImportance.High, "Qualified role inputs: {0} sha256={1}", output, hash);
             return result;
         }

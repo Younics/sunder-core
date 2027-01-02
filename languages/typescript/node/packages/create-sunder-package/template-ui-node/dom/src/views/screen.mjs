@@ -1,15 +1,15 @@
 // @ts-check
-import { id, name } from "../../sunder.package.json";
 import { greetingName } from "./name.mjs";
 import "./styles.css";
 
 /**
  * @param {import("@younics/sunder-sdk/ui").UiContext} view
+ * @param {{ id: string, name: string }} metadata
  * @param {string} styles
  * @param {(name: string) => Promise<string>} greet
  * @param {{ heading: string, placeholder: string, action: (busy: boolean) => string }} labels
  */
-export function greetingPanel(view, styles, greet, labels = {
+export function greetingPanel(view, metadata, styles, greet, labels = {
   heading: "Worker reply", placeholder: "Sunder App", action: busy => busy ? "Sending…" : "Say hello",
 }) {
   const panel = document.createElement("main");
@@ -58,8 +58,8 @@ export function greetingPanel(view, styles, greet, labels = {
     if (!element) throw new Error(`Missing ${selector}`);
     return element;
   }
-  find(".eyebrow span").textContent = id;
-  find("h1").textContent = name;
+  find(".eyebrow span").textContent = metadata.id;
+  find("h1").textContent = metadata.name;
   find(".status__label span:last-child").textContent = labels.heading;
   const input = /** @type {HTMLInputElement} */ (find("input"));
   const button = /** @type {HTMLButtonElement} */ (find("button"));
